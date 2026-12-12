@@ -237,6 +237,13 @@ async function main() {
 
   elements.get('sample-script').click();
   assert.equal(t.currentDraft().text, 'Legacy English draft.');
+  elements.get('sample-script-zh').click();
+  assert.equal(t.currentDraft().text, 'Legacy English draft.');
+  elements.get('generation-text').value = '';
+  elements.get('sample-script-zh').click();
+  assert.match(t.currentDraft().text, /清晨，.*。/);
+  assert.equal(t.textIssue(t.currentDraft().text, 5000, '文稿'), '');
+  assert.equal(elements.get('sample-script-zh').hidden, true);
   elements.get('generation-text').value = '';
   elements.get('sample-script').click();
   assert.ok(t.currentDraft().text.length > 20);
@@ -259,9 +266,12 @@ async function main() {
   passed('Whole draft and options persistence');
 
   assert.equal(t.textIssue('“Hello.”', 5000, '문장'), '');
-  assert(t.textIssue('Hello — world.', 5000, '문장'));
+  assert.equal(t.textIssue('你好，WaveGen！「中文」与 English — 可以混用。', 5000, '문장'), '');
+  assert.equal(t.textIssue('汉'.repeat(1666) + 'ab', 5000, '문장'), '');
+  assert(t.textIssue('汉'.repeat(1667), 5000, '문장'));
+  assert(t.textIssue('안녕하세요.', 5000, '문장'));
   assert(t.textIssue('“'.repeat(1700), 5000, '문장'));
-  passed('English and UTF8 byte validation');
+  passed('English, Mandarin, mixed punctuation and UTF-8 byte limits');
 
   planNeedsAuth = true;
   await t.loadPlan(t.planKey(), t.state.planRevision);
@@ -378,7 +388,7 @@ async function main() {
   t.closeVoiceEditor(true);
   passed('Live locale switches preserve drafts, editor buffers, audio node and playback without new requests');
 
-  t.applyDraft({ ...t.currentDraft(), text: 'Unsupported — and … punctuation.' });
+  t.applyDraft({ ...t.currentDraft(), text: 'Unsupported 🙂 and 🚃 symbols.' });
   assert.equal(t.state.plan.state, 'invalid');
   for (const locale of ['en', 'zh', 'ja', 'ko']) {
     sandbox.window.StudioI18n.setLocale(locale);

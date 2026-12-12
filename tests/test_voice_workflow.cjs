@@ -159,6 +159,112 @@ const tests = String.raw`
   assert.equal(optimized.get('audio').size, 6.3 * 24000 * 2 + 44);
   passed('Auto-optimize repairs an overlong import in one reversible edit with prepared playback, transcript confirmation and intact original');
 
+  const transcriptionRequests = [];
+  sandbox.fetch = (url, options) => {
+    if (url !== '/api/transcribe') return mockFetch(url, options);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.get('X-WaveGen-Client'), 'studio');
+    assert.deepEqual(Array.from(options.body.keys()), ['audio']);
+    const file = options.body.get('audio');
+    assert.equal(file.name, 'reference.wav');
+    assert.equal(file.type, 'audio/wav');
+    return new Promise(resolve => transcriptionRequests.push({
+      file, signal: options.signal, answer: (result, code) => resolve(response(result, code)),
+    }));
+  };
+  const startTranscription = () => {
+    const id = t.state.modal.transcription.timer;
+    const timer = timers.get(id);
+    assert.equal(timer.delay, 400);
+    timers.delete(id);
+    timer.callback();
+    return transcriptionRequests.at(-1);
+  };
+  const transcript = elements.get('reference-text');
+  const typeWords = words => {
+    transcript.value = words;
+    for (const handler of transcript.listeners.input) handler();
+  };
+  const action = elements.get('transcribe-reference');
+  const clip = new File([new Uint8Array([7])], 'private-name.wav');
+  audioDecodeHandler = async () => decodedAudio(samples);
+  ready(); t.openVoiceEditor();
+  await t.chooseAudio(clip);
+  assert.equal(action.hidden, true);
+  assert.equal(transcriptionRequests.length, 0);
+  assert(elements.get('transcription-status').textContent.includes('Install-Transcription.cmd'));
+  assert.equal(transcript.disabled, false);
+  close();
+  passed('Without an installed transcription model, typing remains available and no audio is sent');
+
+  status.transcription_available = true;
+  t.openVoiceEditor(); elements.get('voice-name').value = '测试';
+  await t.chooseAudio(clip);
+  const superseded = t.state.modal.transcription.timer;
+  editor.changeSettings({startSeconds:.5});
+  assert(!timers.has(superseded));
+  const firstRequest = startTranscription();
+  assert.equal(firstRequest.file.size, t.state.modal.file.size);
+  editor.changeSettings({startSeconds:1});
+  assert(firstRequest.signal.aborted);
+  const newest = startTranscription();
+  assert(newest.file.size < firstRequest.file.size);
+  newest.answer({text:'  你好，WaveGen！  ',language:'zh'}); await flush();
+  assert.equal(transcript.value, '你好，WaveGen！');
+  firstRequest.answer({text:'Older words.',language:'en'}); await flush();
+  assert.equal(transcript.value, '你好，WaveGen！');
+  assert.equal(t.state.modal.transcriptConfirmed, false);
+  const beforeReview = voiceWrites.length;
+  await submit(); assert.equal(voiceWrites.length, beforeReview);
+  for (const locale of ['zh','ko','en','ja']) {
+    sandbox.window.StudioI18n.setLocale(locale);
+    assert.equal(elements.get('transcription-status').textContent, text('asr.review'));
+  }
+  confirm(); await submit();
+  assert.equal(voiceWrites.at(-1).get('reference_text'), '你好，WaveGen！');
+  passed('Local ASR uses only the settled WAV selection, rejects late answers and requires review in every locale');
+
+  t.openVoiceEditor(); await t.chooseAudio(clip);
+  const typingRace = startTranscription();
+  typeWords('My exact words.');
+  assert(typingRace.signal.aborted);
+  typingRace.answer({text:'Do not overwrite.',language:'en'}); await flush();
+  assert.equal(transcript.value, 'My exact words.');
+  editor.changeSettings({startSeconds:1});
+  startTranscription().answer({text:'Alternative wording.'}); await flush();
+  assert.equal(transcript.value, 'My exact words.');
+  assert.equal(elements.get('transcript-suggestion').hidden, false);
+  elements.get('use-suggestion').click();
+  assert.equal(transcript.value, 'Alternative wording.');
+  assert.equal(elements.get('transcript-suggestion').hidden, true);
+  editor.changeSettings({startSeconds:1.5});
+  assert.equal(transcript.value, '');
+  startTranscription().answer({text:'Shorter.',language:'en-US'}); await flush();
+  assert.equal(transcript.value, 'Shorter.');
+  close();
+  passed('Typing cancels an active request, pasted text needs opt-in replacement, and subsequent automatic drafts track the range');
+
+  t.openVoiceEditor();
+  audioDecodeHandler = async () => decodedAudio(longClip);
+  await t.chooseAudio(clip);
+  assert(!t.state.modal.transcription);
+  elements.get('reference-optimize').click();
+  const short = startTranscription();
+  assert.equal(short.file.size, 6.3 * 24000 * 2 + 44);
+  short.answer({text:'안녕하세요',language:'ko'}); await flush();
+  assert.equal(transcript.value, '');
+  assert.equal(elements.get('transcription-status').textContent, text('asr.unsupported'));
+  action.click(); transcriptionRequests.at(-1).answer({error:'ASR unavailable'},503); await flush();
+  assert.equal(elements.get('transcription-status').textContent, text('asr.failed'));
+  action.click();
+  const abandoned = transcriptionRequests.at(-1);
+  close(); assert(abandoned.signal.aborted);
+  t.openVoiceEditor(voice);
+  abandoned.answer({text:'Old dialog.'}); await flush();
+  assert.equal(transcript.value, voice.reference_text);
+  assert.equal(t.voiceEditorDirty(), false); close();
+  passed('Long input waits for a valid selection, and unsupported audio, ASR failure, retry and close preserve manual fallback');
+
   assert(html.indexOf('id="audio-dropzone"')<html.indexOf('id="reference-text"'));
   assert(html.indexOf('id="reference-text"')<html.indexOf('id="voice-enhancement-options"'));
   assert(html.indexOf('id="reference-text"')<html.indexOf('id="voice-avatar-options"'));

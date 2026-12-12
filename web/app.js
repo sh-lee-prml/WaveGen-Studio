@@ -115,9 +115,10 @@
   function setText(id, text) { if ($(id) && $(id).textContent !== String(text)) $(id).textContent = text; }
   function textIssue(text, limit, label) {
     if (!text.trim()) return "";
-    const invalid = [...new Set(Array.from(text).filter((char) => char.codePointAt(0) > 127 && !"‘’“”".includes(char)))];
+    const allowed = /^[\t\r\n\x20-\x7e\u3400-\u9fff\uff01-\uff5e\u3000‘’“”。、「」《》【】…—·〈〉『』￥]$/u;
+    const invalid = [...new Set(Array.from(text).filter((char) => !allowed.test(char)))];
     if (invalid.length) {
-      const names = { "—": t("validation.emDash"), "–": t("validation.enDash"), "…": t("validation.ellipsis"), "\u00a0": t("validation.nbsp"), "\u200b": t("validation.zeroWidth") };
+      const names = { "–": t("validation.enDash"), "\u00a0": t("validation.nbsp"), "\u200b": t("validation.zeroWidth") };
       const examples = invalid.slice(0, 3).map((char) => names[char] || `“${char}”`).join(", ");
       return t("validation.unsupported", { label, characters: examples });
     }
@@ -253,7 +254,7 @@
     const message = String(error?.message || t("error.generic"));
     if (/5000.*byte|5000 UTF/i.test(message)) return t("error.textLong");
     if (/4000.*byte|transcript.*(length|long)/i.test(message)) return t("error.transcriptLong");
-    if (/English ASCII|Chinese\/pinyin/i.test(message)) return t("error.english");
+    if (/Use English or Mandarin|unsupported (?:character|text)|no pinyin|pinyin.*not (?:available|found)/i.test(message)) return t("error.language");
     if (/leave room|frame budget|1500 frames|duration\/speed|exceeds.*30/i.test(message)) return t("error.length");
     if (/100 segments/i.test(message)) return t("error.tooManySections");
     if (/token.*(dense|frames|length|many)|text.*(dense|token)|tokens.*exceed/i.test(message)) return t($("duration-mode").value === "target" ? "features.durationTooShort" : "error.denseText");
@@ -424,10 +425,16 @@
       const previousInstance = state.status.instance_id;
       const previousAvailability = JSON.stringify(state.status.models?.map(model => [model.id, model.available]));
       const previousEnhancement = enhancementAvailable();
+      const hadTranscription = state.status.transcription_available;
       const wasConnected = state.connected;
       state.status = await api("/api/status", { timeout: 7000 });
       state.connected = true;
       const restarted = previousInstance && state.status.instance_id && previousInstance !== state.status.instance_id;
+      if (state.modal && (restarted || hadTranscription !== state.status.transcription_available)) {
+        cancelTranscription(state.modal);
+        if (state.modal.file && !$("reference-text").value.trim()) queueTranscription(state.modal);
+        renderTranscription(state.modal);
+      }
       if (restarted) state.renderedResultId = "";
       if ((!wasConnected && !initial) || previous === "error" || restarted) {
         await Promise.allSettled([refreshVoices(), refreshTrash(), refreshHistory()]);
@@ -1142,6 +1149,7 @@
     const draft = state.modal, preview = draft?.enhancementPreview;
     if (!preview || isBusy() || state.saving || draft.audioError) return;
     draft.promptEnhancementApplied = true; draft.audioDirty = true;
+    if (draft.transcription || draft.suggestion) queueTranscription(draft);
     requireTranscriptCheck(draft);
     $("reference-player").pause(); $("reference-player").src = preview.audioUrl; $("reference-player").load();
     setText("reference-preview-heading", t("enhance.after"));
@@ -1153,6 +1161,7 @@
     const wasApplied = draft.promptEnhancementApplied;
     invalidateReferenceEnhancement(draft);
     if (wasApplied) {
+      if (draft.transcription || draft.suggestion) queueTranscription(draft);
       $("reference-player").pause(); $("reference-player").src = draft.previewUrl || safeAudioUrl(draft.voice?.audio_url); $("reference-player").load();
       requireTranscriptCheck(draft);
     }
@@ -1227,7 +1236,7 @@
     if (state.stopped || state.saving) return;
     if (state.modal && state.enhancementJob?.draft === state.modal) return;
     pauseOtherAudio();
-    if (state.modal) { releasePreview(state.modal); releaseAvatarPreview(state.modal); }
+    if (state.modal) { cancelTranscription(state.modal); releasePreview(state.modal); releaseAvatarPreview(state.modal); }
     invalidateReferenceEnhancement(state.modal);
     window.StudioReferenceEditor?.clear();
     state.modal = { voice, original: null, file: null, filename: "", previewUrl: "", audioDirty: false, newSource: false, referenceSettings: null,
@@ -1285,6 +1294,7 @@
     }
     $("reference-player").pause();
     if (state.enhancementJob?.draft === state.modal) cancelReferenceEnhancement();
+    cancelTranscription(state.modal);
     invalidateReferenceEnhancement(state.modal);
     window.StudioReferenceEditor?.clear();
     if (state.modal) state.modal.revision++;
@@ -1305,6 +1315,7 @@
     $("voice-audio").disabled = state.saving || enhancing;
     $("voice-name").disabled = state.saving;
     $("reference-text").disabled = state.saving;
+    if (draft) renderTranscription(draft);
     $("trim-silence").disabled = state.saving || enhancing || !!draft?.converting || (!!draft?.voice && !draft.original);
     $("reference-edit-open").disabled = state.saving || enhancing || !!draft?.converting;
     $("reference-edit-open").textContent = t(draft?.converting ? "referenceX.loading" : "referenceX.open");
@@ -1372,6 +1383,93 @@
     }
     return new Blob([buffer], { type: "audio/wav" });
   }
+  // One local request per settled selection. Never forward the full upload,
+  // and never let a previous clip or a delayed response replace typed text.
+  function cancelTranscription(draft) {
+    if (!draft) return;
+    const job = draft.transcription;
+    draft.transcription = null;
+    if (job) {
+      clearTimeout(job.timer);
+      job.controller.abort();
+    }
+    draft.transcriptionStatus = "";
+    draft.suggestion = "";
+  }
+  function renderTranscription(draft) {
+    const installed = state.status.transcription_available === true;
+    const available = !!(draft.file || draft.voice?.audio_url);
+    const busy = !!draft.transcription;
+    const action = $("transcribe-reference");
+    action.hidden = !installed || !available;
+    action.disabled = !!(state.saving || draft.converting || draft.audioError);
+    setText(action.id, t(busy ? "asr.stop" : draft.transcriptionStatus === "failed" ? "common.retry" : "asr.action"));
+    const key = !installed ? "unavailable" : busy ? "working" : draft.transcriptionStatus || "hint";
+    setText("transcription-status", t("asr." + key));
+    $("reference-guidance").hidden = installed || draft.transcriptRequired;
+    $("transcript-reminder").hidden = installed || !draft.transcriptRequired;
+    $("transcription-status").classList.toggle("is-error", ["failed", "unsupported"].includes(key));
+    $("transcript-suggestion").hidden = !draft.suggestion;
+    setText("suggested-text", draft.suggestion || "");
+    $("use-suggestion").disabled = !!(state.saving || draft.converting || draft.audioError);
+  }
+  function applyTranscript(draft, text) {
+    if (!text || draft !== state.modal || state.saving || draft.audioError) return;
+    draft.suggestion = "";
+    draft.transcriptionStatus = "review";
+    draft.autoText = text;
+    $("reference-text").value = text;
+    $("reference-text").setAttribute("aria-invalid", "false");
+    requireTranscriptCheck(draft);
+    updateSaveButton();
+  }
+  function queueTranscription(draft, immediate = false) {
+    cancelTranscription(draft);
+    if (!state.status.transcription_available || state.saving || draft.audioError ||
+        !(draft.file || draft.voice?.audio_url)) return;
+    const job = { controller: new AbortController(), initialText: $("reference-text").value };
+    draft.transcription = job;
+    const current = () => state.modal === draft && draft.transcription === job;
+    const run = async () => {
+      if (!current()) return;
+      const timeout = setTimeout(() => job.controller.abort(), 120000);
+      try {
+        const signal = job.controller.signal;
+        let file = draft.promptEnhancementApplied ? draft.enhancementPreview?.file : draft.file;
+        if (!file) {
+          const url = safeAudioUrl(draft.voice?.audio_url);
+          if (!url) throw new Error();
+          const response = await authenticatedFetch(url, { signal });
+          if (!response.ok) throw new Error();
+          file = await response.blob();
+        }
+        if (!current()) return;
+        const body = new FormData();
+        body.append("audio", file, "reference.wav");
+        const result = await api("/api/transcribe", { method: "POST", body, signal });
+        if (!current() || state.saving || draft.audioError || $("reference-text").value !== job.initialText) return;
+        const text = typeof result.text === "string" ? result.text.trim() : "";
+        if (result.language && !/^(en|zh|cmn)(?:[-_]|$)/i.test(result.language)) {
+          draft.transcriptionStatus = "unsupported";
+        } else if (!text || textIssue(text, 4000, t("validation.referenceLabel"))) {
+          draft.transcriptionStatus = "failed";
+        } else if (job.initialText.trim() && job.initialText !== draft.autoText && job.initialText !== text) {
+          draft.suggestion = text;
+          draft.transcriptionStatus = "suggestion";
+        } else {
+          applyTranscript(draft, text);
+        }
+      } catch {
+        if (current()) draft.transcriptionStatus = "failed";
+      } finally {
+        clearTimeout(timeout);
+        if (current()) { draft.transcription = null; renderTranscription(draft); }
+      }
+    };
+    if (immediate) run();
+    else job.timer = setTimeout(run, 400);
+    renderTranscription(draft);
+  }
   function requireTranscriptCheck(draft) {
     draft.transcriptRequired = true;
     draft.transcriptConfirmed = false;
@@ -1393,6 +1491,10 @@
       && (left.trimEnabled !== false) === (right.trimEnabled !== false) && (left.normalizeEnabled === true) === (right.normalizeEnabled === true);
   }
   function restoreSavedReferenceBaseline(draft) {
+    if (typeof draft.autoText === "string" && draft.autoText === $("reference-text").value) {
+      $("reference-text").value = draft.voice.reference_text;
+      draft.autoText = null;
+    }
     releasePreview(draft);
     draft.file = null; draft.trim = null; draft.audioDirty = false; draft.audioError = "";
     draft.referenceProcessingFailed = false; draft.referenceRangeInvalid = false;
@@ -1418,6 +1520,7 @@
     const draft = state.modal;
     if (!draft?.audioRecovery || state.saving || draft.converting || state.enhancementJob) return;
     const recovery = draft.audioRecovery;
+    cancelTranscription(draft);
     ++draft.revision; invalidateReferenceEnhancement(draft); releasePreview(draft);
     Object.assign(draft, recovery);
     if (draft.transcriptRequired && $("reference-text").value !== recovery.confirmedReferenceText) draft.transcriptConfirmed = false;
@@ -1447,6 +1550,8 @@
   }
   function applyAudioProcessing(draft, wordsMayChange = false) {
     if (!draft.original || draft !== state.modal) return;
+    const needsTranscript = wordsMayChange || !!draft.transcription || !$("reference-text").value.trim();
+    cancelTranscription(draft);
     invalidateReferenceEnhancement(draft, true);
     const settings = draft.referenceSettings || { startSeconds: 0, endSeconds: draft.original.length / SAMPLE_RATE, trimEnabled: $("trim-silence").checked, normalizeEnabled: false };
     settings.trimEnabled = $("trim-silence").checked;
@@ -1483,10 +1588,17 @@
     $("trim-summary").classList.toggle("is-error", !!draft.audioError);
     setError("voice-error", draft.audioError);
     window.StudioReferenceEditor.setProcessed(trim);
+    if (wordsMayChange && draft.autoText && draft.autoText === $("reference-text").value) {
+      // A failed or cancelled retry must not leave the old range's words in place.
+      draft.autoText = "";
+      $("reference-text").value = "";
+    }
+    if (needsTranscript) queueTranscription(draft);
   }
   async function chooseAudio(file) {
     const draft = state.modal;
     if (!draft || !file || state.saving || state.enhancementJob) return;
+    cancelTranscription(draft);
     if (!draft.audioRecovery && !draft.audioError && (draft.file || draft.voice?.audio_url)) draft.audioRecovery = captureAudioRecovery(draft);
     invalidateReferenceEnhancement(draft, true);
     const revision = ++draft.revision;
@@ -1615,6 +1727,7 @@
       form.append("normalization_gain_db", String(prepared.normalizationGainDb));
     }
     state.saving = true;
+    cancelTranscription(draft);
     updateSaveButton();
     try {
       const payload = await api(draft.voice ? `/api/voices/${encodeURIComponent(draft.voice.id)}` : "/api/voices", { method: draft.voice ? "PUT" : "POST", body: form });
@@ -1677,6 +1790,7 @@
   function renderDraftLabels() {
     renderModelControl("generation-model", "generation-model-hint", state.modelId, isBusy() || state.stopped);
     $("sample-script").hidden = !!$("generation-text").value.length;
+    $("sample-script-zh").hidden = !!$("generation-text").value.length;
     const bytes = new TextEncoder().encode($("generation-text").value.trim()).length;
     $("text-count").innerHTML = `${bytes.toLocaleString(i18n.getLocale())} <span>/ 5,000</span>`;
     $("text-count").title = t("composer.byteHint");
@@ -1822,12 +1936,14 @@
   for (const event of ["play", "pause", "ended"]) {
     audition.addEventListener(event, () => $("voice-audition").setAttribute("aria-pressed", String(!audition.paused && !audition.ended)));
   }
-  $("sample-script").addEventListener("click", () => {
+  function useSample(text) {
     if ($("generation-text").value.length) return;
-    $("generation-text").value = "The rain had stopped by morning. I opened the window and listened to the first train crossing the river.";
+    $("generation-text").value = text;
     onDraftChanged();
     $("generation-text").focus();
-  });
+  }
+  $("sample-script").addEventListener("click", () => useSample("The rain had stopped by morning. I opened the window and listened to the first train crossing the river."));
+  $("sample-script-zh").addEventListener("click", () => useSample("清晨，雨停了。我推开窗，听见第一班列车从河上的桥头驶过。"));
   const systemTheme = window.matchMedia?.("(prefers-color-scheme: dark)");
   const themeSelect = $("ui-theme");
   function applyTheme(preference) {
@@ -1937,9 +2053,23 @@
   $("voice-form").addEventListener("submit", saveVoice);
   $("voice-name").addEventListener("input", () => { $("voice-name").setAttribute("aria-invalid", "false"); renderAvatarEditor(); });
   $("reference-text").addEventListener("input", () => {
+    if (state.modal) {
+      cancelTranscription(state.modal);
+      state.modal.autoText = null;
+    }
     $("reference-text").setAttribute("aria-invalid", "false");
     if (state.modal?.transcriptRequired) { state.modal.transcriptConfirmed = false; $("reference-confirmed").checked = false; }
     updateSaveButton();
+  });
+  $("transcribe-reference").addEventListener("click", () => {
+    const draft = state.modal;
+    if (!draft || draft.converting || state.saving || draft.audioError) return;
+    if (draft.transcription) { cancelTranscription(draft); renderTranscription(draft); }
+    else queueTranscription(draft, true);
+  });
+  $("use-suggestion").addEventListener("click", () => {
+    const draft = state.modal;
+    if (draft?.suggestion) { applyTranscript(draft, draft.suggestion); $("reference-text").focus(); }
   });
   $("reference-edit-open").addEventListener("click", loadReferenceEditor);
   $("reference-enhance").addEventListener("click", enhanceReference);
@@ -1997,6 +2127,7 @@
     },
     onInvalid: (message) => {
       if (!state.modal) return;
+      cancelTranscription(state.modal);
       state.modal.referenceRangeInvalid = true; state.modal.audioError = message;
       setError("voice-error", message); updateSaveButton();
     },
@@ -2010,6 +2141,7 @@
         try { applyAudioProcessing(draft); }
         catch (error) { draft.audioError = readableError(error); }
       } else draft.audioError = draft.trim?.samples.length / SAMPLE_RATE >= MAX_REFERENCE_SECONDS ? t("referenceX.long") : "";
+      if (!draft.audioError && draft.file && !$("reference-text").value.trim() && !draft.transcription) queueTranscription(draft);
       setError("voice-error", draft.audioError); updateSaveButton();
     },
     onChange: (settings, { wordsMayChange }) => {

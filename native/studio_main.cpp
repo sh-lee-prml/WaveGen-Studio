@@ -5,6 +5,7 @@
 #include "../third_party/headers/httplib.h"
 #include "../third_party/headers/json.hpp"
 #include "resident_engine.h"
+#include "transcription.h"
 #include "speech_edit.h"
 #include "avatar_png.h"
 #include "reuse_engine.h"
@@ -241,7 +242,7 @@ public:
                     // always wins. Never reinterpret or replace user metadata.
                     if(fs::exists(destination)){write_json(marker,Json{{"id",id},{"installed_at",timestamp()},{"status","existing_profile_preserved"}});continue;}
                     const auto name=trimmed(entry.at("name").get<std::string>()),text=trimmed(entry.at("reference_text").get<std::string>());
-                    ensure(!name.empty()&&name.size()<=160&&!text.empty()&&text.size()<=4000,"Invalid preset name or reference transcript",500);normalize_english(text);
+                    ensure(!name.empty()&&name.size()<=160&&!text.empty()&&text.size()<=4000,"Invalid preset name or reference transcript",500);normalize_text(text);
                     ensure(entry.at("source").is_object()&&entry.at("license").is_object(),"Preset source and license must be objects",500);
                     ensure(entry.at("source").dump().size()<=65536&&entry.at("license").dump().size()<=65536,"Preset provenance is too large",500);
                     const auto audio_path=preset_asset(directory,entry.at("audio_file").get<std::string>(),MAX_UPLOAD);
@@ -254,7 +255,7 @@ public:
                     std::optional<std::string> sample;std::string sample_text,sample_model;
                     if(entry.contains("sample_file")||entry.contains("sample_text")){
                         ensure(character_effect.has_value()&&entry.contains("sample_file")&&entry.at("sample_file").is_string()&&entry.contains("sample_text")&&entry.at("sample_text").is_string(),"Character sample requires an audio/text pair",500);
-                        sample_text=trimmed(entry.at("sample_text").get<std::string>());ensure(!sample_text.empty()&&sample_text.size()<=5000,"Invalid character sample transcript",500);normalize_english(sample_text);
+                        sample_text=trimmed(entry.at("sample_text").get<std::string>());ensure(!sample_text.empty()&&sample_text.size()<=5000,"Invalid character sample transcript",500);normalize_text(sample_text);
                         sample_model=entry.value("sample_model_id","vspec");ensure(sample_model=="flash"||sample_model=="vspec","Invalid character sample model",500);
                         const auto path=preset_asset(directory,entry.at("sample_file").get<std::string>(),MAX_UPLOAD);
                         sample=read_text(path);
@@ -631,7 +632,8 @@ public:
     Config cfg;
     httplib::Server server;
     Store store;
-    std::mutex state_mutex,data_mutex;
+    std::mutex state_mutex,data_mutex,transcription_mutex;
+    std::unique_ptr<wavegen_asr::Transcriber> transcriber;
     std::unique_ptr<wavegen_resident::ResidentEngine> engine,vspec_engine;
     std::unique_ptr<wavegen_reuse::ReuseEngine> reuse_engine;
     std::thread loading_thread,shutdown_thread;
@@ -758,6 +760,23 @@ public:
             {"sample_rate",SAMPLE_RATE},{"samples",input.size()}};
         return {std::move(result),std::move(provenance)};
     }
+    void transcribe(const Request& request,Response& response) {
+        ensure(request.is_multipart_form_data()&&request.form.has_file("audio"),"Select a reference WAV to transcribe");
+        const auto& bytes=request.form.get_file("audio").content;
+        ensure(!bytes.empty()&&bytes.size()<=2*1024*1024,"Expected a mono 24 kHz reference under 30 seconds");
+        const auto audio=decode_wav(std::vector<uint8_t>(bytes.begin(),bytes.end()));
+        ensure(audio.size()>=SAMPLE_RATE/2&&audio.size()<30*SAMPLE_RATE,"Select between 0.5 and 30 seconds of speech");
+        wavegen_resident::ResidentEngine::inspect_reference(audio);
+        const auto root=cfg.executable_dir/"model"/"transcription";
+        ensure(wavegen_asr::available(root),"Run Install-Transcription.cmd to enable local transcription",503);
+        // Serialize lazy session initialization and reuse the cache across edits.
+        // Do not hold the storage or generation state locks during ASR.
+        std::lock_guard<std::mutex> lock(transcription_mutex);
+        ensure(!shutdown_requested,"Studio is shutting down",409);
+        if(!transcriber)transcriber=std::make_unique<wavegen_asr::Transcriber>(root);
+        auto result=transcriber->run(audio);
+        json_response(response,Json{{"text",result.text},{"language",result.language}});
+    }
     Json status() {
         std::lock_guard<std::mutex> lock(state_mutex);update_engine_status();Json result=engine_status;
         result.update(Json{{"application",APPLICATION},{"version",WAVEGEN_STUDIO_VERSION},{"display_version",WAVEGEN_STUDIO_DISPLAY_VERSION},{"pid",GetCurrentProcessId()},
@@ -767,6 +786,7 @@ public:
             {"chunk_index",chunk_index},{"chunk_count",chunk_count},{"request_id",active_request},
             {"chunk_text",chunk_text},{"cancel_requested",cancel_requested},
             {"phase",phase},{"enhancement",enhancement_status()},
+            {"transcription_available",wavegen_asr::available(cfg.executable_dir/"model"/"transcription")},
             {"can_cancel",!active_request.empty()&&!cancel_requested&&!finalizing}});
         return result;
     }
@@ -802,7 +822,7 @@ public:
         name=trimmed(name);text=trimmed(text);
         ensure(!name.empty()&&name.size()<=160,"Voice name must contain 1 to 160 UTF-8 bytes");
         ensure(!text.empty()&&text.size()<=4000,"Reference transcript must contain 1 to 4000 bytes");
-        normalize_english(text);return {name,text};
+        normalize_text(text);return {name,text};
     }
     static double multipart_number(const std::string& raw,const char* field,double minimum,double maximum) {
         size_t used=0;double value=0;
@@ -896,7 +916,7 @@ public:
         if(enhance_requested)ensure(enhancement_available(),"RE-USE enhancement model is not installed",503);
         const std::string voice_id=body.value("voice_id",""),text=trimmed(body.value("text",""));
         ensure(valid_id(voice_id),"Select a saved voice profile");
-        ensure(!text.empty()&&text.size()<=5000,"Generation text must contain 1 to 5000 bytes");normalize_english(text);
+        ensure(!text.empty()&&text.size()<=5000,"Generation text must contain 1 to 5000 bytes");normalize_text(text);
         const double duration=requested_duration(body);
         const double speed=duration>0?1.0:body.value("speed",1.0);const bool split_long_text=body.value("split_long_text",true);
         ensure(std::isfinite(speed)&&speed>=0.25&&speed<=4.0,"Speed must be between 0.25 and 4");
@@ -1035,7 +1055,7 @@ public:
         const auto model_id=requested_model(body);require_model(model_id);
         const bool enhance_requested=body.value("enhance_output",false);
         if(enhance_requested)ensure(enhancement_available(),"RE-USE enhancement model is not installed",503);
-        ensure(valid_id(voice_id),"Select a saved voice profile");ensure(!text.empty()&&text.size()<=5000,"Generation text must contain 1 to 5000 bytes");normalize_english(text);
+        ensure(valid_id(voice_id),"Select a saved voice profile");ensure(!text.empty()&&text.size()<=5000,"Generation text must contain 1 to 5000 bytes");normalize_text(text);
         const uint64_t seed=requested_seed(body);const double duration=requested_duration(body);double speed=1.0;
         bool split_long_text=body.value("split_long_text",true);
         if(duration==0&&body.contains("speed"))speed=body["speed"].get<double>();ensure(std::isfinite(speed)&&speed>=0.25&&speed<=4.0,"Speed must be between 0.25 and 4");
@@ -1151,7 +1171,7 @@ public:
         input.seed=requested_seed(body,input.source.value("seed",uint64_t(0)));
         if(input.regenerates()){
             input.text=trimmed(body.value("text",""));
-            ensure(!input.text.empty()&&input.text.size()<=5000,"Replacement text must contain 1 to 5000 bytes");normalize_english(input.text);
+            ensure(!input.text.empty()&&input.text.size()<=5000,"Replacement text must contain 1 to 5000 bytes");normalize_text(input.text);
             input.duration=requested_duration(body);
             {std::lock_guard<std::mutex> lock(data_mutex);input.voice=store.get_voice(input.voice_id);input.reference=store.safe_voice_audio(input.voice);}
             input.replacement=wavegen_resident::ResidentEngine::plan(input.reference,input.voice.at("reference_text").get<std::string>(),input.text,1.0,true,input.duration);
@@ -1334,6 +1354,7 @@ public:
         server.Get("/speech-edit.css",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"speech-edit.css"),"text/css; charset=utf-8");});
         server.Get("/style.css",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"style.css"),"text/css; charset=utf-8");});
         server.Get("/api/status",[this](const Request&,Response& response){json_response(response,status());});
+        server.Post("/api/transcribe",[this](const Request& request,Response& response){transcribe(request,response);});
         server.Get("/api/voices",[this](const Request&,Response& response){std::lock_guard<std::mutex> lock(data_mutex);
             Json warnings=Json::array();auto voices=store.list_voices(warnings);json_response(response,Json{{"voices",voices},{"warnings",warnings}});});
         server.Get("/api/trash",[this](const Request&,Response& response){std::lock_guard<std::mutex> lock(data_mutex);

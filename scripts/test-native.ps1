@@ -10,3 +10,7 @@ if($LASTEXITCODE-ne0){throw 'Native test compile failed'}
 Copy-Item -LiteralPath (Join-Path $OnnxRuntimeDirectory 'lib/onnxruntime.dll') -Destination $output -Force
 & (Join-Path $output 'test-store.exe') $root
 if($LASTEXITCODE-ne0){throw 'Native CPU Store test failed'}
+& (Join-Path $ToolchainDirectory 'bin/clang++.exe') --target=x86_64-w64-windows-gnu -std=c++17 -O2 -static (Join-Path $root 'tests/test-pinyin.cpp') -o (Join-Path $output 'test-pinyin.exe')
+if($LASTEXITCODE-ne0){throw 'Mandarin frontend test compile failed'}
+& (Join-Path $output 'test-pinyin.exe')
+if($LASTEXITCODE-ne0){throw 'Mandarin frontend test failed'}

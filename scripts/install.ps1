@@ -4,7 +4,8 @@ param(
     [ValidateSet('flash','vspec','reuse')][string[]]$Models = @('flash','vspec','reuse'),
     [switch]$InstallVcRuntime,
     [string]$ManifestPath = '',
-    [string]$CacheDirectory = ''
+    [string]$CacheDirectory = '',
+    [switch]$SkipTranscription
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'package-common.ps1')
@@ -26,7 +27,20 @@ if (!(Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32/vcruntime140.d
 $manifest=Get-ReleaseManifest -ReleaseTag $ReleaseTag -ManifestPath $ManifestPath -CacheDirectory $CacheDirectory
 $installLock = Open-StudioLock $InstallDirectory 'install'
 try {
+    $fresh = !(Test-Path -LiteralPath (Join-Path $InstallDirectory '.studio-install.json'))
     Install-VerifiedRelease -Manifest $manifest -InstallDirectory $InstallDirectory -CacheDirectory $CacheDirectory -Models $Models -Offline:([bool]$ManifestPath)
+    # The optional ASR pack is separate from the synthesis packs. Updating the
+    # app must never add a model or override a previous installation choice.
+    if ($fresh -and !$SkipTranscription -and (Test-Path -LiteralPath (Join-Path $InstallDirectory 'Install-Transcription.cmd') -PathType Leaf)) {
+        try {
+            . (Join-Path $PSScriptRoot 'transcription.ps1')
+            $localFiles = if ($ManifestPath) { Join-Path $CacheDirectory 'transcription' } else { '' }
+            Install-TranscriptionFiles -InstallDirectory $InstallDirectory -CacheDirectory $localFiles
+        } catch {
+            Write-Warning "Studio is installed. Automatic transcription is unavailable. $($_.Exception.Message)"
+            Write-Warning 'You can type reference text manually or close Studio and run Install-Transcription.cmd to retry.'
+        }
+    }
 } finally {
     $installLock.Dispose()
 }

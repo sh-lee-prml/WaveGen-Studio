@@ -1,6 +1,7 @@
 """Manual GPU release check. Run against a fresh, disposable Studio install.
 
-Creates two generated recordings and one enhanced copy, without editing voices.
+Creates four English, Mandarin and mixed recordings and one enhanced copy.
+If available, transcribes a starter clip locally. Saved profiles stay unchanged.
 Python is used only by this test driver, never by the application runtime.
 """
 from http.cookiejar import CookieJar
@@ -56,6 +57,15 @@ def main():
     assert not library.get('warnings') and sorted(v['name'] for v in library['voices']) == starter_names
     assert all(not v.get('character_effect') and not v.get('builtin') for v in library['voices'])
     voice=next(v for v in library['voices'] if v['name']=='Mira')
+    if initial.get('transcription_available'):
+        clip=request(voice['audio_url'])
+        boundary=uuid.uuid4().hex
+        payload=(f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="reference.wav"\r\n'
+                 'Content-Type: audio/wav\r\n\r\n').encode()+clip+f'\r\n--{boundary}--\r\n'.encode()
+        headers={'X-WaveGen-Client':'studio','Content-Type':'multipart/form-data; boundary='+boundary}
+        with opener.open(urllib.request.Request(base+'/api/transcribe',data=payload,headers=headers),timeout=120) as response:
+            text=json.load(response)['text']
+        assert 'losing game' in text.lower(), 'Local transcription did not recover the expected phrase'
     report={'passed':False,'version':version,'voices':starter_names,'text':TEXT,'cases':[],
             'subjective_listening_performed':False}
     for model in ['flash','vspec']:
@@ -70,6 +80,14 @@ def main():
     enhanced=request('/api/enhance',{'source_id':result['id'],'request_id':uuid.uuid4().hex})
     assert enhanced['enhanced'] and enhanced['samples']==result['samples']
     row=audio_info(enhanced);report['cases'].append(row);print(json.dumps(row),flush=True)
+    for model,script in [('flash','你好，欢迎使用 WaveGen。'),('vspec','你好，今天我们来学习中文。')]:
+        payload.update(model_id=model,text=script,request_id=uuid.uuid4().hex)
+        plan=request('/api/plan',payload)
+        result=request('/api/generate',payload)
+        assert result['samples']==plan['samples'] and ''.join(s['text'] for s in result['segments'])==script
+        row=audio_info(result)
+        row['text']=script
+        report['cases'].append(row)
     final=request('/api/status')
     assert final['state']=='ready' and final['instance_id']==initial['instance_id']
     assert all(model['loaded'] and model['load_count']==1 for model in final['models'])

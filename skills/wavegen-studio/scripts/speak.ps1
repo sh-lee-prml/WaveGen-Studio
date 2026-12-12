@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Text')]
 param(
     [Parameter(Mandatory,ParameterSetName='List')][switch]$ListVoices,
+    [Parameter(Mandatory,ParameterSetName='Transcribe')][string]$TranscribeFile,
     [Parameter(Mandatory,ParameterSetName='Text')][string]$Text,
     [Parameter(Mandatory,ParameterSetName='File')][string]$TextFile,
     [Parameter(Mandatory,ParameterSetName='Text')]
@@ -15,13 +16,18 @@ param(
 )
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-if (!$ListVoices) {
+if ($PSCmdlet.ParameterSetName -eq 'Transcribe') {
+    $clip=Get-Item -LiteralPath $TranscribeFile
+    if ($clip.PSIsContainer -or $clip.Extension -ne '.wav' -or $clip.Length -lt 44 -or $clip.Length -gt 2MB) {
+        throw 'Select a mono 24 kHz PCM16 WAV reference under 30 seconds.'
+    }
+} elseif (!$ListVoices) {
     $destination=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFile)
     if ([IO.Path]::GetExtension($destination) -ne '.wav') { throw 'Choose a .wav output file.' }
     if (Test-Path -LiteralPath $destination) { throw 'The output already exists. Use a new WAV filename.' }
     if (!(Test-Path -LiteralPath (Split-Path -Parent $destination) -PathType Container)) { throw 'Create the output directory first.' }
     if ($TextFile) { $Text=[IO.File]::ReadAllText((Resolve-Path -LiteralPath $TextFile).Path) }
-    if (!$Text.Trim() -or [Text.Encoding]::UTF8.GetByteCount($Text) -gt 5000) { throw 'Enter 1 to 5,000 UTF-8 bytes of English text.' }
+    if (!$Text.Trim() -or [Text.Encoding]::UTF8.GetByteCount($Text) -gt 5000) { throw 'Enter 1 to 5,000 UTF-8 bytes of English or Mandarin Chinese text.' }
 }
 if ($StudioDirectory -and $PSBoundParameters.ContainsKey('Port')) { throw 'Choose either -Port or -StudioDirectory.' }
 $config=Join-Path (Split-Path -Parent $PSScriptRoot) 'studio-path.txt'
@@ -82,6 +88,20 @@ $session=New-Object Microsoft.PowerShell.Commands.WebRequestSession
 $session.Headers['X-WaveGen-Client']='studio'
 $options=@{WebSession=$session;MaximumRedirection=0;UseBasicParsing=$true}
 $null=Invoke-WebRequest @options -Uri "$base/" -TimeoutSec 10
+if ($PSCmdlet.ParameterSetName -eq 'Transcribe') {
+    if (!$status.transcription_available) { throw 'Install Studio 0.4 or later and run Install-Transcription.cmd once.' }
+    # Build the multipart body as bytes to preserve WAV data in Windows PowerShell 5.1.
+    $boundary='studio'+[guid]::NewGuid().ToString('N')
+    $header="--$boundary`r`nContent-Disposition: form-data; name=`"audio`"; filename=`"reference.wav`"`r`nContent-Type: audio/wav`r`n`r`n"
+    $stream=[IO.MemoryStream]::new()
+    try {
+        foreach ($part in @([Text.Encoding]::ASCII.GetBytes($header),[IO.File]::ReadAllBytes($clip.FullName),[Text.Encoding]::ASCII.GetBytes("`r`n--$boundary--`r`n"))) {
+            $stream.Write($part,0,$part.Length)
+        }
+        Invoke-RestMethod @options -Method Post -Uri "$base/api/transcribe" -ContentType "multipart/form-data; boundary=$boundary" -Body $stream.ToArray() -TimeoutSec 120
+    } finally { $stream.Dispose() }
+    return
+}
 $voices=(Invoke-RestMethod @options -Uri "$base/api/voices" -TimeoutSec 15).voices
 if ($ListVoices) {
     $voices | Select-Object name,id,description,duration_seconds

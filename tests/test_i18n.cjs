@@ -100,10 +100,10 @@ const order=[...scripts,'app.js'].map(file=>html.indexOf('src="/'+file+'"'));
 assert(order.every((position,index)=>position>=0&&(index===0||position>order[index-1])));
 for(const id of ['generation-text','reference-text']){
   const tag=html.match(new RegExp('<textarea\\b[^>]*id="'+id+'"[^>]*>'))?.[0];
-  assert(tag&&/lang="en"/.test(tag),id+' must keep its TTS input language');
+  assert(tag&&/lang="mul"/.test(tag),id+' must allow English and Mandarin regardless of interface language');
 }
 assert(html.includes('id="ui-language"'));
-mark('English initial HTML, ordered offline catalogs, and unchanged English speech input fields');
+mark('English initial HTML, ordered offline catalogs, and multilingual speech input fields');
 const literalKeys=new Set([...html.matchAll(/data-i18n(?:-[\w-]+)?="([a-zA-Z][\w.]+)"/g)].map(match=>match[1]));
 for(const match of app.matchAll(/\bt\(\s*["']([a-zA-Z][\w.]+)["']\s*[,)]/g))literalKeys.add(match[1]);
 for(const match of editor.matchAll(/\b(?:t|mark)\(\s*["']([a-zA-Z][\w.]+)["']\s*[,)]/g))literalKeys.add(match[1]);

@@ -2,12 +2,12 @@
 
 [한국어](VOICE_CONTRIBUTIONS_KO.md) · [Submit a voice](https://github.com/sh-lee-prml/WaveGen-Studio/issues/new?template=voice_submission.yml)
 
-We welcome clear English reference recordings that other users can select in the voice library. Send a sample and its exact Reference Text, with the information below. Maintainers will review a contribution and may include it in a future release; submission is not automatic acceptance.
+We welcome clear reference recordings in English, Mandarin Chinese or both. Send a sample and its exact Reference Text. Maintainers review recordings and permissions before considering a sample for release.
 
 ## What to provide
 
 - **Audio:** preferably a clean, unprocessed mono WAV of one speaker saying a complete 3–10 second utterance; keep it under 30 seconds. Avoid music, other speakers, and cuts through words. Do not add artificial silence to reach a target length.
-- **Reference Text:** the exact English words in the file. Include a transcript file or paste the text into the issue. A rough description is not a transcript.
+- **Reference Text** · Paste the words exactly as spoken, or attach a UTF-8 transcript. Use Chinese characters for Mandarin. If you use automatic transcription, listen again to check names, homophones and repeated words.
 - **Display name:** a short name or fictional alias. Do not imply another person's identity or endorsement. Optional artwork must also be yours to share and have its own license/source.
 - **Source and modifications:** who recorded it, the original URL if applicable, and any resampling, trimming, gain adjustment, or enhancement already performed.
 - **License and attribution:** the exact license name/text or permission grant, its source URL when available, required credit, and whether redistribution and derived processing are permitted. A free download is not itself permission to redistribute.

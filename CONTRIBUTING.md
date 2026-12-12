@@ -8,6 +8,8 @@ Use the [bug report form](https://github.com/sh-lee-prml/WaveGen-Studio/issues/n
 
 Please distinguish an application failure from a model-quality limitation. An intelligible transcript alone does not show that audio sounds good; mention noise, pacing, speaker consistency, or edit boundaries separately.
 
+For a reported pronunciation issue, specify English, Mandarin or mixed language and include a short public test phrase. For reference transcription, distinguish the recognized words from any later edits or synthesis errors. Keep private recordings and transcripts out of the report.
+
 ## Contribute code or translations
 
 1. Open an issue for a larger change so the scope can be agreed before implementation.
@@ -21,7 +23,7 @@ Original code contributions are submitted under this repository's MIT license. C
 
 ## Contribute a voice
 
-Please read the [English guide](docs/VOICE_CONTRIBUTIONS.md) or [한국어 안내](docs/VOICE_CONTRIBUTIONS_KO.md), then use the [voice submission form](https://github.com/sh-lee-prml/WaveGen-Studio/issues/new?template=voice_submission.yml). We review the recording, exact transcript, quality, source, license, and permission before deciding whether it can be included. Please submit your own voice or a properly licensed source with the speaker's applicable permission. Do not present another person's voice as your identity or endorsement.
+We welcome English, Mandarin Chinese and mixed-language references. Please read the [English guide](docs/VOICE_CONTRIBUTIONS.md) or [한국어 안내](docs/VOICE_CONTRIBUTIONS_KO.md), then use the [voice submission form](https://github.com/sh-lee-prml/WaveGen-Studio/issues/new?template=voice_submission.yml). We review the recording, exact transcript, quality, source, license, and permission before deciding whether it can be included. Please submit your own voice or a properly licensed source with the speaker's applicable permission. Do not present another person's voice as your identity or endorsement.
 
 ## Release changes
 

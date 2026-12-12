@@ -175,7 +175,7 @@ public:
     static std::vector<std::string> split_text(size_t reference_samples,const std::string& ref_text,const std::string& text,double speed){
         require(!text.empty()&&text.size()<=5000,"Text must contain between 1 and 5000 UTF-8 bytes");
         require(!ref_text.empty()&&std::isfinite(speed)&&speed>0,"Invalid transcript or speed");
-        normalize_english(text);normalize_english(ref_text);
+        normalize_text(text);normalize_text(ref_text);
         const std::string ref=reference_text_prefix(ref_text);
         auto fits=[&](size_t bytes){const auto d=estimate_duration(reference_samples,ref.size(),bytes,speed);return d.frames<=1500&&d.generated<=18*SAMPLE_RATE;};
         std::vector<std::string> chunks;size_t begin=0;
@@ -188,6 +188,10 @@ public:
             if(limit<text.size()){
                 size_t sentence=begin,word=begin;
                 for(size_t i=begin;i<limit;++i){unsigned char c=text[i];if(std::isspace(c))word=i+1;
+                    if(c>=0xe0&&i+3<=limit){
+                        if(!text.compare(i,3,u8"。")||!text.compare(i,3,u8"？")||!text.compare(i,3,u8"！"))sentence=i+3;
+                        else if(!text.compare(i,3,u8"，")||!text.compare(i,3,u8"；")||!text.compare(i,3,u8"、"))word=i+3;
+                    }
                     if(c=='\n'||((c=='.'||c=='?'||c=='!')&&(i+1==text.size()||std::isspace(static_cast<unsigned char>(text[i+1])))))sentence=i+1;
                 }
                 end=sentence>begin?sentence:word>begin?word:limit;
@@ -217,7 +221,7 @@ public:
         require(std::isfinite(duration_seconds)&&(duration_seconds==0||(duration_seconds>=0.2&&duration_seconds<=600)),"Target duration must be 0 (automatic) or between 0.2 and 600 seconds");
         if(duration_seconds>0)speed=1;
         require(std::isfinite(speed)&&speed>=0.25&&speed<=4.0,"Speed must be between 0.25 and 4");
-        normalize_english(ref_text);normalize_english(text);
+        normalize_text(ref_text);normalize_text(text);
         const std::string prefix=reference_text_prefix(ref_text);
         const size_t requested_samples=duration_seconds>0?size_t(std::llround(duration_seconds*SAMPLE_RATE)):0;
         // Fixed mode asks the model for its output sample budget directly. The
@@ -240,7 +244,7 @@ public:
             const auto d=requested_samples?estimate_duration_samples(reference.samples,fixed_samples[index]):estimate_duration(reference.samples,prefix.size(),chunk.size(),speed);
             require(d.generated>0,"Predicted output is empty; use a longer reference or slower speed");
             require(d.frames<=1500,"Prompt plus generated audio exceeds 30 seconds; enable automatic splitting or shorten text/reference");
-            // Inference stores one token character per frame. Refuse inputs that
+            // Inference stores one vocabulary token per frame. Refuse inputs that
             // would otherwise silently lose text, without altering valid tokens.
             require(tokenize_characters(prefix+chunk).size()<=d.frames,"Reference transcript or generation text is too dense for the audio duration; check the reference transcript, use a longer reference or lower the speed");
             result.segments.push_back({chunk,d.frames,double(d.generated)/SAMPLE_RATE,0,d.generated});

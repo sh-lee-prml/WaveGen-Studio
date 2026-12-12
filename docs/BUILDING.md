@@ -8,11 +8,11 @@ Running a release requires no Python. Building the C++ application also does not
 
 | Path | Purpose |
 | --- | --- |
-| `native/` | Windows server/entry point, resident TTS engines, GPU helpers, audio editing, and RE-USE integration |
+| `native/` | Windows server, resident TTS engines, text and audio processing, local transcription, speech editing and RE-USE |
 | `web/` | Plain HTML, CSS, and JavaScript interface; no npm build or CDN dependency |
 | `third_party/headers/` | Pinned HTTP/JSON headers and notices |
 | `presets/` | Public voice profiles, recordings, artwork, provenance, and licenses |
-| `scripts/` | Verified dependency bootstrap, build, installation, and explicit update scripts |
+| `scripts/` | Dependency verification, builds, model downloads, installation and updates |
 | `tools/export/` | Developer model-conversion sources, where included; not runtime dependencies |
 | `version.json` | Machine version and display version used by the public build |
 | `licenses/` | Retained upstream/model/reference-code notices |
@@ -54,6 +54,10 @@ See [Contributing](../CONTRIBUTING.md) for review expectations. Exercise generat
 
 Flash and V-Spec are distinct exported graphs and checkpoint families. Flash uses four steps; V-Spec uses the official 50-step scheduled CFG policy, including its bottleneck-dropout behavior. The native interface checks model identity and required inputs. Use the model contracts and hashes from the exact release, including external weight files and frontend constants; do not interchange only the `.onnx` filenames.
 
+The Mandarin frontend in `native/pinyin.h` reads a compiled pronunciation table with tone sandhi. The checked-in `native/pinyin_data.inc` is sufficient to build Studio. To change it, see `tools/generate_pinyin.py` and the [dictionary notices](../licenses/pinyin/README.md). Compare English, Mandarin and mixed-language tokens with WaveGen’s Python frontend, especially around phrase boundaries and characters with multiple readings.
+
+`native/transcription.h` runs Cohere Transcribe 2 Nano Q4 on the CPU with ONNX Runtime. To exercise it in a managed test installation, quit Studio and run **Install-Transcription.cmd**. Keep the five pinned files under `model/transcription/`. Test a selected range, a second selection and a manual correction. Check that an older response cannot overwrite the correction and that the editor accepts a typed transcript when the model is unavailable.
+
 RE-USE is an FP32 ONNX graph with a native CUDA selective-scan operator. The cached engine performs local preprocessing, overlap processing for long audio, and reconstruction. Its contract includes preservation of output sample rate/count and explicit handling of exact digital silence.
 
 Native BF16 results are not bit-identical to upstream PyTorch. Test numerical intermediates, complete audio, deterministic behavior within the same setup, actual listening, and content—not only finite values or ASR accuracy—when changing an export or kernel.
@@ -66,7 +70,7 @@ Before publishing a regenerated pack, document source revisions, checkpoint/expo
 
 ## Updating a release
 
-Change `version.json`, rebuild, validate, and prepare release assets/manifests under the same version. Users update explicitly while the app is closed; preserve `data/`. See [Updating](UPDATING.md). Model/runtime changes must be reflected in their assets and checksums rather than silently replacing an existing download under the same identity.
+Change `version.json`, rebuild, validate, and prepare release assets and manifests under the same version. Both manual and automatic updates apply while Studio is closed and preserve `data/`. Update the asset identities and checksums whenever changing runtimes or model packs. See [Updating](UPDATING.md).
 
 For an app-only release, use a fresh output directory and the manifest downloaded from the previous official GitHub release. Compare the manifest SHA-256 against GitHub's release asset digest before packaging.
 
@@ -74,4 +78,4 @@ For an app-only release, use a fresh output directory and the manifest downloade
 python scripts/package-release.py --source-package build/app --app-dir build/app --output-dir release --packs app --reuse-components-from previous/manifest.json
 ```
 
-Publish the new application ZIP, `manifest.json`, and `SHA256SUMS.txt`. The manifest retains the pinned archives, hashes, and download URLs of the existing runtime and models. The installer uses `model_pack_version` to locate their original entry in the verified Hugging Face configuration.
+Publish the new application ZIP, `manifest.json`, and `SHA256SUMS.txt`. The manifest retains the pinned archives, hashes, and download URLs of the existing runtime and models. The installer uses `model_pack_version` to locate their original entry in the verified Hugging Face configuration. The Cohere model is a separate download. Keep the immutable revision and digests in `scripts/transcription.ps1` and exclude the weights from the app archive.

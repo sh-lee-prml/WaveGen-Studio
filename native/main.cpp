@@ -80,8 +80,7 @@ template<class T> static void write_binary(const fs::path& path, const std::vect
 }
 static uint16_t u16(const uint8_t* p) { return uint16_t(p[0]) | (uint16_t(p[1]) << 8); }
 static uint32_t u32(const uint8_t* p) { return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24); }
-static std::vector<float> read_wav(const fs::path& path) {
-    auto bytes = read_binary<uint8_t>(path);
+static std::vector<float> decode_wav(const std::vector<uint8_t>& bytes) {
     require(bytes.size() >= 12 && std::memcmp(bytes.data(), "RIFF", 4) == 0 && std::memcmp(bytes.data()+8,"WAVE",4)==0,
             "Reference must be a RIFF WAV file");
     uint16_t format=0, channels=0, bits=0, align=0;
@@ -99,7 +98,7 @@ static std::vector<float> read_wav(const fs::path& path) {
         pos=begin+size+(size&1);
     }
     require(rate==SAMPLE_RATE,"Reference WAV must be 24000 Hz; convert/resample it before native inference");
-    require(channels>0 && align==channels*(bits/8) && pcm && pcm_size>=align,"Invalid or empty WAV");
+    require(channels>0 && align>0 && align==channels*(bits/8) && pcm && pcm_size>=align && pcm_size%align==0,"Invalid or empty WAV");
     require((format==1 && (bits==16||bits==24||bits==32)) || (format==3 && bits==32),
             "Supported WAV encodings: PCM16/24/32 or float32");
     std::vector<float> mono(pcm_size/align);
@@ -116,6 +115,9 @@ static std::vector<float> read_wav(const fs::path& path) {
         mono[i]=float(sum/channels);
     }
     return mono;
+}
+static std::vector<float> read_wav(const fs::path& path) {
+    return decode_wav(read_binary<uint8_t>(path));
 }
 static void write_wav(const fs::path& path,const std::vector<float>& samples) {
     if(!path.parent_path().empty())fs::create_directories(path.parent_path());
@@ -163,32 +165,7 @@ static std::vector<float> mel_frontend(const std::vector<float>& audio,const std
     for(auto& thread:workers)thread.join();
     return mel;
 }
-static std::string normalize_english(std::string text){
-    const std::pair<std::string,std::string> replacements[]={{"\xe2\x80\x9c","\""},{"\xe2\x80\x9d","\""},{"\xe2\x80\x98","'"},{"\xe2\x80\x99","'"}};
-    for(const auto& [from,to]:replacements){size_t p=0;while((p=text.find(from,p))!=std::string::npos){text.replace(p,from.size(),to);p+=to.size();}}
-    std::replace(text.begin(),text.end(),';',',');
-    for(unsigned char c:text)require(c<128,"Native text frontend supports English ASCII and curly quotes; Chinese/pinyin tokenization is not included");
-    return text;
-}
-// Vocabulary-independent token characters let the CPU planner detect truncation
-// using exactly the same normalization and spacing as inference.
-static std::string tokenize_characters(const std::string& combined){
-    const std::string text=normalize_english(combined);
-    std::string tokens;
-    for(size_t p=0;p<text.size();){
-        size_t end=p+1;
-        if(std::isalnum(static_cast<unsigned char>(text[p]))) {
-            while(end<text.size()) {
-                if(std::isalnum(static_cast<unsigned char>(text[end]))) { ++end; continue; }
-                if(std::string("._-").find(text[end])!=std::string::npos && end+1<text.size() && std::isalnum(static_cast<unsigned char>(text[end+1]))) { end+=2; continue; }
-                break;
-            }
-        }
-        if(!tokens.empty()&&end-p>1&&std::string(" :'\"").find(tokens.back())==std::string::npos)tokens+=' ';
-        tokens.append(text,p,end-p);p=end;
-    }
-    return tokens;
-}
+#include "pinyin.h"
 using Vocabulary = std::map<std::string,int64_t>;
 static Vocabulary load_vocabulary(const fs::path& vocab_path){
     std::ifstream in(vocab_path);require(bool(in),"Cannot read vocab.txt");std::map<std::string,int64_t> vocab;std::string line;int64_t index=0;
@@ -197,9 +174,9 @@ static Vocabulary load_vocabulary(const fs::path& vocab_path){
     return vocab;
 }
 static std::vector<int64_t> tokenize(const Vocabulary& vocab,const std::string& combined,size_t frames){
-    const std::string tokens=tokenize_characters(combined);
+    const auto tokens=tokenize_characters(combined);
     std::vector<int64_t> ids(frames,-1);
-    for(size_t i=0;i<std::min(tokens.size(),frames);++i){auto it=vocab.find(std::string(1,tokens[i]));ids[i]=it==vocab.end()?0:it->second;}
+    for(size_t i=0;i<std::min(tokens.size(),frames);++i){auto it=vocab.find(tokens[i]);ids[i]=it==vocab.end()?0:it->second;}
     return ids;
 }
 static std::vector<int64_t> tokenize(const fs::path& vocab_path,const std::string& combined,size_t frames){
@@ -239,13 +216,13 @@ static Options parse(int argc,wchar_t** argv){
         if(k=="--help"||k=="-h"){
             std::cout<<"WaveGen-Flash native C++/ONNX Runtime CUDA inference\n"
             "Usage: wavegen_flash_native.exe --model model.onnx --assets DIR\n"
-            "  --ref-audio reference.wav --ref-text \"transcript\" --text \"English target\" --output out.wav\n"
+            "  --ref-audio reference.wav --ref-text \"transcript\" --text \"English or Mandarin text\" --output out.wav\n"
             "Options: --cuda-dll-dir DIR --repeat 1 --warmups 0 --seed 0 --speed 1\n"
             "  --noise-file initial_wav.f32 --dump-tensors DIR --metrics metrics.json --tf32 --cpu --profile\n"
             "  --no-cuda-graph --benchmark-full-pipeline --cpu-euler --no-iobinding --frontend-precision auto|fp32|bf16\n"
             "Defaults: model/ beside EXE, CUDA Graph + GPU Euler, BF16/FP32 frontend per model assets.\n"
             "Parity: --step-fixture DIR --frames F | Frontend: --frontend-only --dump-tensors DIR\n"
-            "Input: 24 kHz PCM16/24/32 or float32 WAV; English ASCII/curly quotes. No Python required.\n";std::exit(0);
+            "Input: 24 kHz PCM16/24/32 or float32 WAV; English, Mandarin Chinese, or both. No Python required.\n";std::exit(0);
         }
         if(k=="--cpu"){o.cpu=true;continue;}if(k=="--tf32"){o.tf32=true;continue;}if(k=="--profile"){o.profile=true;continue;}if(k=="--frontend-only"){o.frontend_only=true;continue;}if(k=="--tokenize-only"){o.tokenize_only=true;continue;}if(k=="--no-iobinding"){o.iobinding=false;continue;}if(k=="--cpu-euler"){o.gpu_euler=false;continue;}if(k=="--cuda-graph"){o.cuda_graph=true;continue;}if(k=="--no-cuda-graph"){o.cuda_graph=false;continue;}if(k=="--benchmark-full-pipeline"){o.benchmark_full=true;continue;}
         require(i+1<argc,"Missing value for "+k);std::string value=utf8(argv[++i]);
@@ -459,7 +436,7 @@ static Prepared prepare_segment(const Options& o,const PromptFeatures& prompt,co
     Prepared p;
     p.rms=prompt.rms;
     const std::string ref=reference_text_prefix(o.ref_text);
-    normalize_english(ref);normalize_english(o.text);
+    normalize_text(ref);normalize_text(o.text);
     const auto duration=o.generated_samples?estimate_duration_samples(prompt.source.size(),o.generated_samples):estimate_duration(prompt.source.size(),ref.size(),o.text.size(),o.speed);
     p.prompt=duration.prompt;p.predicted=duration.predicted;p.frames=duration.frames;
     require(duration.generated>0,"Predicted output is empty");

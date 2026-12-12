@@ -279,6 +279,7 @@ def main():
             for name in ['Install-WaveGen-Studio.cmd','Update-WaveGen-Studio.cmd','Launch-WaveGen-Studio.cmd',
                          'scripts/install.ps1','scripts/update.ps1','scripts/package-common.ps1',
                          'scripts/launch.ps1','scripts/auto-update.ps1',
+                         'Install-Transcription.cmd','scripts/install-transcription.ps1','scripts/transcription.ps1',
                          'Install-Agent-Skill.cmd','scripts/install-agent-skill.ps1',
                          'skills/wavegen-studio/SKILL.md','skills/wavegen-studio/scripts/speak.ps1']:
                 entries[name] = REPO/name

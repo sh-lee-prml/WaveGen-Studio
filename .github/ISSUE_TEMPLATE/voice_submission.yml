@@ -17,14 +17,14 @@ body:
     id: audio
     attributes:
       label: Audio sample
-      description: Attach or link a publicly shareable WAV, preferably 3–10 seconds and under 30 seconds, one English speaker.
+      description: Attach or link a publicly shareable WAV of one person speaking English, Mandarin Chinese or both. Aim for 3–10 seconds and keep it under 30 seconds.
     validations:
       required: true
   - type: textarea
     id: reference_text
     attributes:
       label: Exact Reference Text
-      description: Paste every spoken word in the recording, in English.
+      description: Paste the words exactly as spoken. Use Chinese characters for Mandarin. Check any automatic transcript against the audio.
     validations:
       required: true
   - type: textarea

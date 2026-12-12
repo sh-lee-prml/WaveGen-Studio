@@ -45,7 +45,7 @@
     "edit.keepHint": ["Save only the selected section as a new recording.", "선택한 구간만 새 음성으로 저장해요.", "仅将所选片段保存为新音频。", "選択した区間だけを新しい音声として保存します。"],
     "edit.regenerateHint": ["Replace this section with new speech. Select boundaries between words for a cleaner join.", "이 구간을 새 음성으로 바꿔요. 단어가 잘리지 않도록 단어 사이를 선택하면 더 자연스러워요.", "用新语音替换此片段。尽量在单词之间选择边界，使衔接更自然。", "この区間を新しい音声に置き換えます。単語の間を選ぶと自然につながりやすくなります。"],
     "edit.text": ["Words for the replacement", "새로 읽을 문장", "替换片段的文本", "置き換える文章"],
-    "edit.textPlaceholder": ["Enter the English words to speak in the selected section.", "선택한 구간에서 새로 읽을 영어 문장을 입력하세요.", "输入所选片段要说的英文文本。", "選択区間で話す英語の文章を入力してください。"],
+    "edit.textPlaceholder": ["Enter English or Mandarin text for this section.", "선택한 구간에 넣을 영어 또는 중국어 문장을 입력하세요.", "输入所选片段要说的中文或英文文本。", "この区間の英語または中国語を入力してください。"],
     "edit.textHint": ["Enter the words for this section only. Selecting a time range does not automatically identify its words.", "이 구간에 들어갈 문장만 적어 주세요. 시간을 선택해도 해당 구간의 대사가 자동으로 입력되지는 않아요.", "只输入该片段的文本。选择时间范围不会自动识别其中的词句。", "この区間に入れる文章だけを入力してください。時間を選んでも、その区間の文章は自動では特定されません。"],
     "edit.voice": ["Replacement voice", "재생성할 목소리", "替换音色", "再生成する声"],
     "edit.noVoice": ["Choose a saved voice", "저장된 목소리 선택", "选择已保存音色", "保存済みの声を選択"],

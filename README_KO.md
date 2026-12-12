@@ -1,14 +1,14 @@
-# WaveGen Studio · 0.3 (beta)
+# WaveGen Studio · 0.4 (beta)
 
 [English](README.md) · [설치](docs/INSTALL_KO.md) · [사용법](docs/USER_GUIDE_KO.md) · [개발·빌드](docs/BUILDING.md) · [목소리 기여](docs/VOICE_CONTRIBUTIONS_KO.md)
 
 **구독료와 유료 API가 없는 무료 로컬 음성 스튜디오입니다.**
 
-**비상업용으로 무료 사용할 수 있습니다.** WaveGen 모델은 CC BY-NC 4.0이며, Studio의 독자적인 코드는 별도 MIT 라이선스입니다.
+**비상업용으로 무료로 사용할 수 있습니다.** WaveGen 모델에는 CC BY-NC 4.0, Studio 자체 코드에는 MIT 라이선스가 적용됩니다.
 
-[WaveGen](https://github.com/sh-lee-prml/WaveGen)으로 영어 음성을 만들고 편집하는 Windows 로컬 앱입니다. 목소리를 고르고 문장을 입력하면 작성 영역 옆에서 결과를 바로 들어볼 수 있습니다. 네이티브 C++ EXE와 브라우저 화면으로 실행하며, **사용할 때 Python을 설치할 필요가 없습니다.**
+[WaveGen](https://github.com/sh-lee-prml/WaveGen)으로 영어와 중국어(표준 중국어) 음성을 만들고 편집하는 Windows 앱입니다. 한 대본에 두 언어를 섞어 쓸 수 있습니다. 네이티브 C++ 앱과 브라우저 화면을 사용하며, **Python을 설치할 필요가 없습니다.**
 
-**0.3 주요 변경 사항** · 참조 녹음을 자동으로 최적화하고, 생성한 음성과 비교하면서 파형에서 원하는 구간을 바로 들을 수 있습니다. [Codex와 Claude Code에서도 WAV를 만들 수 있습니다.](#codex와-claude-code에서-사용하기)
+**0.4 주요 변경 사항** · 한자를 그대로 입력해 중국어 음성을 만들 수 있습니다. 내 목소리를 추가하면 [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)가 선택한 구간의 대사를 이 PC에서 자동으로 입력합니다. 저장 전에 녹음과 대조하세요. [Codex와 Claude Code](#codex와-claude-code에서-사용하기)에서도 두 언어를 지원합니다.
 
 ![화이트 테마에서 목소리를 선택하고 대본으로 생성한 음성을 재생하는 화면](docs/images/studio-white.png)
 
@@ -16,14 +16,14 @@
 
 ## 시작하기
 
-**[Windows 베타 다운로드](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.3.0-beta.1/WaveGen-Studio-0.3.0-beta.1-app-windows-x64.zip)** · [설치 안내](docs/INSTALL_KO.md)
+**[Windows 베타 다운로드](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.4.0-beta.1/WaveGen-Studio-0.4.0-beta.1-app-windows-x64.zip)** · [설치 안내](docs/INSTALL_KO.md)
 
-**기존 0.2 사용자**는 앱을 종료한 뒤 **Update-WaveGen-Studio.cmd**를 한 번 실행하세요. 이후 **Launch-WaveGen-Studio.cmd**로 실행하면 하루 한 번 백그라운드에서 새 버전을 확인하고 검증된 앱 업데이트를 다음 실행 때 적용합니다. [업데이트 설정과 끄는 방법](docs/UPDATING_KO.md)
+**0.3에서 업데이트하는 경우** 앱을 업데이트한 뒤 **앱 종료**를 누르고 **Install-Transcription.cmd**를 한 번 실행하면 대사를 자동으로 입력할 수 있습니다. 앱에 동봉된 스킬을 쓰는 경우 **Install-Agent-Skill.cmd**도 다시 실행하세요. [업데이트 안내](docs/UPDATING_KO.md)
 
 1. 쓰기 가능한 폴더에 압축을 풀고 **Install-WaveGen-Studio.cmd**를 실행해 검증된 런타임·모델을 받습니다. NVIDIA 드라이버와 Microsoft 런타임은 [설치 안내](docs/INSTALL_KO.md)를 참고하세요.
 2. **Launch-WaveGen-Studio.cmd**를 실행합니다. DLL과 나머지 폴더도 함께 보관하세요.
-3. **Mira, Rowan, Kai, Iris, Cairn** 중 하나를 골라 미리 들어보세요. 짧은 영어 문장을 직접 입력하거나 **예시 대본 넣기**를 선택해 생성할 수 있습니다. 이전 결과는 **녹음 보관함**에서 다시 들을 수 있습니다.
-4. **내 목소리 추가**로 사용 권한이 있는 영어 녹음을 불러오세요. **자동 최적화**를 누르고 처리한 음성을 들은 뒤 해당 구간의 대사를 정확히 적어 저장합니다.
+3. 목소리를 고르고 `你好，欢迎使用 WaveGen Studio。` 같은 문장을 입력해 음성을 생성하세요. 작성 영역 옆에서 바로 들을 수 있고, 이전 결과는 **녹음 보관함**에 남습니다.
+4. **내 목소리 추가**에서 사용 권한이 있는 녹음을 불러오세요. **자동 최적화**를 눌러 선택한 구간을 들어 보고, 인식한 대사를 확인하고 수정한 뒤 저장합니다.
 
 앱과 런타임은 GitHub Releases에서, Flash·V-Spec·RE-USE 네이티브 모델 팩은 원래 [LeeSangHoon/WaveGen Hugging Face 저장소](https://huggingface.co/LeeSangHoon/WaveGen)에서 받습니다. 변경되지 않는 리비전에 고정하고 체크섬을 확인하며, 업데이트할 때 이미 검증한 모델은 재사용합니다.
 
@@ -35,6 +35,8 @@ Studio 설치 폴더에서 **Install-Agent-Skill.cmd**를 실행하고 **Codex**
 
 > WaveGen Studio에서 Iris 목소리와 V-Spec으로 script.txt를 읽어서 intro.wav로 저장해 줘.
 
+참조 음성 파일의 대사만 받아쓸 수도 있습니다. 사용 권한이 있는 24kHz 모노 PCM16 WAV를 지정하면 스킬이 `-TranscribeFile`로 대사를 반환합니다. 이때 목소리 프로필은 생성되지 않습니다.
+
 요청 내용에 따라 에이전트가 스킬을 자동으로 선택합니다. 직접 호출할 때는 Codex에서 `$wavegen-studio`, Claude Code에서 `/wavegen-studio`를 사용하세요. 기본 목소리 5개와 직접 등록한 목소리를 모두 지원합니다. [GitHub에서 스킬만 설치하는 방법과 사용 예시](docs/USER_GUIDE_KO.md#에이전트-스킬)
 
 ## 주요 기능
@@ -43,7 +45,7 @@ Studio 설치 폴더에서 **Install-Agent-Skill.cmd**를 실행하고 **Codex**
 | --- | --- |
 | 음성 생성 | WaveGen-Flash 4단계 / V-Spec 50단계, 긴 글 자동 분할, 고정·랜덤 시드, 속도, 목표 길이 |
 | 목소리 보관 | 이름·참조 음성·이미지 프로필, 원본 보존, 편집 이력, 휴지통과 복원 |
-| 참조 음성 준비 | WAV/MP3 가져오기, 구간 자동 선택과 음량 보정, 원본·처리본 미리듣기, 파형 편집과 되돌리기 |
+| 참조 음성 준비 | WAV/MP3 가져오기, 구간 자동 선택과 음량 보정, 대사 자동 입력 및 수정, 파형 미리 듣기와 되돌리기 |
 | 음성 향상 | NVIDIA RE-USE를 이용한 참조 음성의 Prompt Enhancement와 생성 음성의 Speech Enhancement, 전후 비교 |
 | 생성 음성 편집 | 구간 남기기·삭제·재생성, 원본을 보존하는 새 결과 저장 |
 | 작업 이어가기 | 기록 검색, 문장·설정 불러오기, 초안 자동 보관, 중지, 연결 중단 후 작업 확인 |
@@ -53,13 +55,13 @@ Studio 설치 폴더에서 **Install-Agent-Skill.cmd**를 실행하고 **Codex**
 
 ## 좋은 참조 목소리 등록하기
 
-한 사람이 또렷하게 말하는 완전한 **영어 문장 3–10초**를 권장합니다. 원본은 최대 120초까지 가져와 사용할 부분을 고를 수 있지만, 저장할 참조 음성은 **30초 미만**이어야 합니다. 남긴 구간에서 실제로 말한 내용을 **Reference Text**에 그대로 적으세요. 직접 녹음했거나 사용 권한이 있는 자료를 사용하세요.
+한 사람이 또렷하게 말하는 **3–10초** 길이의 영어 또는 중국어 문장을 권장합니다. 최대 120초의 녹음에서 필요한 부분을 고를 수 있습니다. 저장할 참조 음성은 **30초 미만**이어야 합니다.
 
-편집기는 무음과 피크 볼륨을 조절합니다. 대사 일치를 자동 판정하거나 모든 잡음·녹음 문제를 해결하지는 않으며, 목소리 유사도도 보장하지 않습니다. 저장 전에 들어보세요. [참조 음성 사용법 →](docs/USER_GUIDE_KO.md#참조-음성)
+**Reference Text**는 선택한 구간에서 말한 내용과 일치해야 합니다. 특히 이름, 반복한 단어, 중국어 동음이의어를 확인하세요. 음성 인식 모델이 없어도 대사를 직접 입력할 수 있습니다. [참조 음성 사용법](docs/USER_GUIDE_KO.md#참조-음성)
 
 ## 현재 제한
 
-- 음성 생성 문장과 Reference Text는 **영어**를 지원합니다. 화면 언어를 바꿔도 음성 지원 언어는 바뀌지 않습니다.
+- 음성은 영어와 표준 중국어를 지원합니다. 화면 언어는 따로 선택합니다. 내장 병음 사전과 성조 변동 규칙을 사용하므로 이름이나 발음이 여러 개인 한자는 Python 버전과 다르게 읽힐 수 있습니다.
 - 현재 **Windows NVIDIA CUDA** 환경을 대상으로 합니다. CPU 전용·AMD·Intel GPU·macOS·Linux 앱은 지원하지 않습니다.
 - RTX 5080(16GB)과 RTX 5090(32GB)에서 검증했습니다. 메모리 사용량은 불러온 모델, 문장 길이, 음성 향상 기능에 따라 달라집니다.
 - 네이티브 ONNX 계산은 검증했지만 원본 PyTorch와 비트 단위로 같지는 않습니다. BF16 TTS와 일부 FP32 연산을 사용합니다. 같은 시드는 같은 환경의 재현에 도움이 되지만 버전·장치 간 동일한 오디오를 보장하지 않습니다.

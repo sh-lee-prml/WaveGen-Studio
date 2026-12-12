@@ -137,5 +137,19 @@ Check ((Get-FileDigest (Join-Path $installation 'data/voices/private.json')) -eq
 Save-StudioUpdate $installation
 Check ($script:releaseRequests -eq 1) 'Automatic check repeated within 24 hours'
 Remove-Item Function:\Invoke-RestMethod
+$withTranscription = New-Release '0.4.0-beta.1' @{'Install-Transcription.cmd'='synthetic';'first.txt'='fresh'}
+$asrManifest = Join-Path $caseRoot 'fresh.json'
+$withTranscription | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $asrManifest -Encoding utf8
+$installArgs = @{ManifestPath=$asrManifest;CacheDirectory=$cache;Models='flash'}
+$setup = Join-Path $PSScriptRoot '../scripts/install.ps1'
+$fresh = Join-Path $caseRoot 'fresh'
+$warnings = @(& $setup @installArgs -InstallDirectory $fresh 3>&1)
+Check (@($warnings | Where-Object { "$_" -like '*Automatic transcription is unavailable*' }).Count -eq 1) 'A fresh install did not try the optional ASR pack'
+Check ((Get-Content -Raw -LiteralPath (Join-Path $fresh 'model/test.bin')) -ceq 'model') 'Missing offline ASR pack blocked synthesis installation'
+$warnings = @(& $setup @installArgs -InstallDirectory $fresh 3>&1)
+Check (!@($warnings | Where-Object { "$_" -like '*transcription*' }).Count) 'Updating an existing app implicitly added the ASR pack'
+$warnings = @(& $setup @installArgs -InstallDirectory (Join-Path $caseRoot 'skip') -SkipTranscription 3>&1)
+Check (!@($warnings | Where-Object { "$_" -like '*transcription*' }).Count) 'An explicit ASR opt-out was ignored'
 Write-Host "Passed $checks installer/update checks; offline synthetic archives only."
 & (Join-Path $PSScriptRoot 'test-agent-skill.ps1')
+& (Join-Path $PSScriptRoot 'test-transcription.ps1')

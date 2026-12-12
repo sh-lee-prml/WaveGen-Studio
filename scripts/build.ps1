@@ -32,7 +32,7 @@ function Copy-CuratedTree([string]$Source,[string]$Destination) {
 }
 Copy-CuratedTree (Join-Path $repoRoot 'web') (Join-Path $OutputDirectory 'studio_web')
 Copy-CuratedTree (Join-Path $repoRoot 'presets') (Join-Path $OutputDirectory 'presets')
-foreach ($relative in @('Install-Agent-Skill.cmd','skills/wavegen-studio/SKILL.md','skills/wavegen-studio/scripts/speak.ps1')) {
+foreach ($relative in @('Install-Transcription.cmd','Install-Agent-Skill.cmd','skills/wavegen-studio/SKILL.md','skills/wavegen-studio/scripts/speak.ps1')) {
     $target = Join-Path $OutputDirectory $relative
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot $relative) -Destination $target -Force

@@ -97,7 +97,9 @@ class ReleasePackaging(unittest.TestCase):
                     {'skills/wavegen-studio/SKILL.md', 'skills/wavegen-studio/scripts/speak.ps1'},
                 )
                 self.assertTrue({'Install-Agent-Skill.cmd', 'scripts/install-agent-skill.ps1',
+                                 'Install-Transcription.cmd', 'scripts/transcription.ps1', 'scripts/install-transcription.ps1',
                                  'scripts/launch.ps1', 'scripts/auto-update.ps1'} <= entries.keys())
+                self.assertFalse(any(name.startswith('model/transcription/') for name in entries))
                 row = copy.deepcopy(original['assets'][0]);row['sha256'] = 'e'*64
                 package.write_json(output/'app-asset.json', row)
                 return row

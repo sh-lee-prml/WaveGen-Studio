@@ -15,14 +15,20 @@ WaveGen checkpoints are **CC BY-NC 4.0 (non-commercial)**. Read the [license map
 
 ## First installation
 
-1. **[Download the Windows app ZIP](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.3.0-beta.1/WaveGen-Studio-0.3.0-beta.1-app-windows-x64.zip)**, or find the app ZIP on this project's [Releases page](https://github.com/sh-lee-prml/WaveGen-Studio/releases). Extract it to a writable folder such as `C:\Apps\WaveGen Studio`. GitHub's **Source code** archives are for developers and are not needed to run the app.
+1. **[Download the Windows app ZIP](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.4.0-beta.1/WaveGen-Studio-0.4.0-beta.1-app-windows-x64.zip)**, or find the app ZIP on this project's [Releases page](https://github.com/sh-lee-prml/WaveGen-Studio/releases). Extract it to a writable folder such as `C:\Apps\WaveGen Studio`. GitHub's **Source code** archives are for developers and are not needed to run the app.
 2. Install the Microsoft runtime prerequisite above if it is missing, and ensure your NVIDIA driver is installed.
-3. Double-click **Install-WaveGen-Studio.cmd** in the extracted folder. It installs into that same folder, finds the latest published release including betas, verifies release asset SHA-256 checksums, and downloads the runtime, Flash, V-Spec, and RE-USE packs. It does not launch the app automatically.
-4. Double-click **Launch-WaveGen-Studio.cmd**. A local browser page opens. Choose a starter voice, type a short English sentence, and generate.
+3. Double-click **Install-WaveGen-Studio.cmd**. The installer gets the latest published release, including betas, and verifies the runtime and model downloads. A new installation includes Flash, V-Spec, RE-USE and local transcription.
+4. Double-click **Launch-WaveGen-Studio.cmd**. A local browser page opens. Choose a starter voice, enter a short English or Mandarin sentence, and generate.
 
-The full installation downloads about **3.9 GB**. Allow **15 GB of free space** for first-install download/extraction working room; later backups and recordings need more. The small app ZIP is only the starting point.
+The full download is about **4.4 GB**, including **520 MiB** for automatic transcription. Allow **15 GB of free space** for download and extraction. Backups and recordings need additional space.
 
-**Download sources:** the app and runtime are GitHub Release assets. The native Flash, V-Spec, and RE-USE model packs are delivered from the original [LeeSangHoon/WaveGen repository on Hugging Face](https://huggingface.co/LeeSangHoon/WaveGen). The release manifest pins an immutable Hugging Face revision and the hash of its `config.json`. When model downloads are needed, the installer obtains that configuration, verifies it, and uses its actual pack paths and checksums. Verified existing models and cached files are reused; there is no model download on every launch.
+GitHub Releases hosts the app and runtime. For Flash, V-Spec and RE-USE, the installer checks the revision and SHA-256 digest of the [WaveGen model configuration](https://huggingface.co/LeeSangHoon/WaveGen) against the release manifest and uses that configuration to fetch the selected packs. Verified models are reused.
+
+## Local transcription
+
+The installer downloads the [Cohere Transcribe 2 Nano Q4 files](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/tree/772ddbc4c50b683b944afd58dc48e1bbc9040797) from a fixed revision and checks each file against its SHA-256 digest. Transcription runs on your CPU. No API key is required and Studio keeps your recordings on this PC.
+
+To skip the download, run `.\Install-WaveGen-Studio.cmd -SkipTranscription` in PowerShell. If you skipped this step, upgraded from 0.3 or had a download error, choose **Quit app** and run **Install-Transcription.cmd** once. You can always enter Reference Text by hand.
 
 Choose a short installation path. The installer limits the resolved folder path to **128 characters** to leave room for Windows filenames; `C:\Apps\WaveGen Studio` is a suitable example.
 
@@ -30,16 +36,16 @@ If PowerShell blocks downloaded scripts, review the scripts and use your organiz
 
 ## Choose a folder or a smaller installation
 
-For Flash only, open PowerShell in the extracted app folder and run:
+For a small installation with Flash only, open PowerShell in the extracted folder and run the following command.
 
 ```powershell
-.\Install-WaveGen-Studio.cmd -Models flash
+.\Install-WaveGen-Studio.cmd -Models flash -SkipTranscription
 ```
 
 Advanced PowerShell installation can specify a destination directly:
 
 ```powershell
-& .\scripts\install.ps1 -InstallDirectory 'C:\Apps\WaveGen Studio' -Models flash
+& .\scripts\install.ps1 -InstallDirectory 'C:\Apps\WaveGen Studio' -Models flash -SkipTranscription
 ```
 
 When calling `scripts/install.ps1` directly without a destination, its default is `%LOCALAPPDATA%\WaveGen Studio`; the CMD wrapper instead uses its own folder. `-Models` accepts `flash`, `vspec`, and `reuse`; the default is all three. Omitting V-Spec or RE-USE means those features do not have their required model assets. You can install the remaining packs later using the same destination. Each TTS model occupies about 1.4 GB when extracted; the release manifest lists exact download sizes.
@@ -57,12 +63,12 @@ Microsoft's own installer may request system permissions. Studio does not bundle
 Use the exact tag shown on the release page to avoid selecting a newer release:
 
 ```powershell
-& .\scripts\install.ps1 -ReleaseTag 'v0.3.0-beta.1'
+& .\scripts\install.ps1 -ReleaseTag 'v0.4.0-beta.1'
 ```
 
 `manifest.json` lists the assets and their SHA-256 hashes. The installer checks downloaded bytes against that manifest. A checksum is an integrity check, not a digital signature or independent guarantee of the publisher's identity; obtain scripts and the manifest from the official repository/release.
 
-Advanced/offline installation accepts `-ManifestPath` and `-CacheDirectory`. Prepopulate the cache with the exact assets listed in the selected manifest. A missing required asset still needs to be obtained; this option does not create a model from the source ZIP.
+For offline installation, use `-ManifestPath` and `-CacheDirectory`. Prepopulate the cache with the exact release assets. For automatic transcription, put the five files listed in [transcription.ps1](../scripts/transcription.ps1) directly under `transcription/` inside that cache. To add them later, run `.\Install-Transcription.cmd -CacheDirectory C:\Cache\transcription` with the path to the folder containing those five files.
 
 ## If it does not start
 

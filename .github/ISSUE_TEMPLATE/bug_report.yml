@@ -9,21 +9,21 @@ body:
     id: version
     attributes:
       label: Studio version
-      placeholder: 0.3.0-beta.1
+      placeholder: 0.4.0-beta.1
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: Windows, GPU, driver, and model
-      description: Include Windows version, GPU/VRAM, NVIDIA driver, and Flash/V-Spec/RE-USE selection. State whether this is a release or local build.
+      description: Include Windows version, GPU/VRAM, NVIDIA driver, the selected model and whether this is a release or local build.
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: What did you do, what happened, and what did you expect? For an audio issue, describe the audible problem separately from transcript accuracy.
+      description: What did you do and what did you expect? For pronunciation or transcription issues, include the language and a short, shareable example. Explain whether the error appeared in Reference Text or the generated speech.
     validations:
       required: true
   - type: textarea

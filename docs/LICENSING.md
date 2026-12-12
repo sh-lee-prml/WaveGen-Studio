@@ -7,6 +7,8 @@ The license of the application code is separate from the licenses of models, rec
 | Original Studio C++, web interface, scripts, and documentation | [MIT](../LICENSE), Copyright 2026 WaveGen Studio contributors; third-party portions remain under their own notices |
 | WaveGen source contributions | [Upstream MIT](../licenses/WaveGen/LICENSE), Copyright 2026 Sang-Hoon Lee; see the [retained upstream third-party inventory](../licenses/WaveGen/THIRD_PARTY_NOTICES.md) |
 | WaveGen Flash / V-Spec checkpoints and converted inference weights | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), with [model notice](../licenses/WaveGen/MODEL_LICENSE.txt); ONNX/BF16 conversion is a modification, not a new license |
+| [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) and the [ONNX Community Q4 conversion](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/tree/772ddbc4c50b683b944afd58dc48e1bbc9040797) | [Apache-2.0](../licenses/Apache-2.0.txt). The installer downloads the original ONNX conversion files directly from Hugging Face. |
+| Embedded Mandarin pronunciation tables | MIT. See [source dictionaries, frequency data and notices](../licenses/pinyin/README.md). |
 | NVIDIA NemotronLabs RE-USE model and supplied related materials | [OpenMDW-1.1](../licenses/REUSE-OpenMDW-1.1.txt), Copyright 2026 NVIDIA CORPORATION & AFFILIATES |
 | Mamba reference implementation | [Apache-2.0](../licenses/Mamba-Apache-2.0.txt); copyright and origins retained |
 | cpp-httplib and nlohmann/json | MIT, with upstream notices in `third_party/headers/` |
@@ -22,7 +24,7 @@ The license of the application code is separate from the licenses of models, rec
 
 The original project is [WaveGen](https://github.com/sh-lee-prml/WaveGen) by Sang-Hoon Lee and Ha-Yeong Choi. The [official license section](https://github.com/sh-lee-prml/WaveGen#license) separates source licensing from checkpoint licensing. Flash uses four steps; V-Spec uses a separate 50-step checkpoint. Studio converts inference to ONNX, uses BF16 weights with selected FP32 operations, and provides native C++ preprocessing and sampling. No training or fine-tuning is represented by this package.
 
-[NVIDIA RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) is converted to FP32 ONNX with a native Windows CUDA selective-scan operation and native audio preprocessing/chunking. Its [official license](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE/blob/31f82f2efad1095034492f236e8dac9239ba713b/LICENSE) covers its supplied model materials. Mamba's [official Apache-2.0 license](https://github.com/state-spaces/mamba/blob/main/LICENSE) remains applicable to its reference code. Exact model revisions and hashes belong to the release manifests/contracts.
+[NVIDIA RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE) is converted to FP32 ONNX with a native Windows CUDA selective-scan operation and native audio preprocessing/chunking. Its [official license](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE/blob/31f82f2efad1095034492f236e8dac9239ba713b/LICENSE) covers its supplied model materials. Mamba's [official Apache-2.0 license](https://github.com/state-spaces/mamba/blob/main/LICENSE) remains applicable to its reference code. The release manifest pins the synthesis and enhancement packs. The [transcription installer](../scripts/transcription.ps1) pins the ASR revision and the SHA-256 checksums of its five files.
 
 ## Upstream scope
 
