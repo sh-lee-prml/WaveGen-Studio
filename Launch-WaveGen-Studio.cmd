@@ -4,4 +4,7 @@ if not exist "%~dp0.studio-install.json" (
   pause
   exit /b 1
 )
-start "WaveGen Studio" /d "%~dp0" "%~dp0WaveGen Studio.exe"
+(
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\launch.ps1"
+  if errorlevel 1 pause
+)

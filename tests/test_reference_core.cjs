@@ -142,6 +142,43 @@ for (const locale of ['en', 'ko', 'zh', 'ja']) {
 mark('Four display languages leave audio samples and immutable input unchanged');
 
 const api = context.window.StudioReferenceEditor;
+const quietOptimized = api.measureReference(quieter, settings);
+assert.equal(quietOptimized.quiet, true);
+assert.equal(quietOptimized.next.normalizeEnabled, true);
+assert.equal(quietOptimized.next.trimEnabled, true);
+assert.equal(run(quietOptimized.next, quieter).normalizationGainDb, 12);
+assert.equal(api.measureReference(original, settings).next.normalizeEnabled, false);
+const hotOptimized = api.measureReference(hot, settings);
+assert.equal(hotOptimized.clipped, true);
+near(run(hotOptimized.next, hot).peakAfter, target);
+assert.equal(api.measureReference(new Float32Array(original.length), settings).issue, 'error.audioSilent');
+assert.equal(api.measureReference(nonfinite, settings).issue, 'referenceX.invalidSamples');
+const flatNoise = new Float32Array(original.length);
+for (let i = 0; i < flatNoise.length; i++) flatNoise[i] = .008 * Math.sin(i * 0.123);
+const steady = api.measureReference(flatNoise, settings);
+assert.equal(steady.lowContrast, true);
+assert.equal(steady.next.normalizeEnabled, false);
+mark('Auto-optimize distinguishes quiet passages, full-scale peaks, steady low-level sound and silent or nonfinite input');
+
+const phrases = new Float32Array(36 * rate);
+for (const [offset, seconds, amplitude] of [[1, 4, 1.2], [8, 6, .23], [15, 18, .12]]) {
+  for (let i = offset * rate; i < (offset + seconds) * rate; i++) phrases[i] = amplitude * Math.sin(2 * Math.PI * 220 * i / rate);
+}
+const longSettings = { ...settings, endSeconds: phrases.length / rate };
+const longHash = hash(phrases);
+const phrase = api.measureReference(phrases, longSettings);
+near(phrase.next.startSeconds, 7.85);
+near(phrase.next.endSeconds, 14.15);
+assert.equal(phrase.next.normalizeEnabled, false);
+const prepared = run(phrase.next, phrases);
+assert.equal(hash(prepared.samples), hash(phrases.slice(Math.round(7.85 * rate), Math.round(14.15 * rate))));
+assert.equal(hash(phrases), longHash);
+const continuous = api.measureReference(phrases, { ...longSettings, startSeconds: 15, endSeconds: 33 });
+assert.equal(continuous.needsSelection, true);
+assert.equal(continuous.next.startSeconds, 15);
+assert.equal(continuous.next.endSeconds, 33);
+mark('Auto-optimize selects a contiguous unclipped phrase with both margins and avoids cutting continuous speech or escaping a manual selection');
+
 const history = api.createHistory(settings), initial = history.current;
 initial.startSeconds = 99;
 assert.equal(history.current.startSeconds, 0);
@@ -237,6 +274,25 @@ nodes.get('reference-reset').fire('click');
 assert.equal(Number(nodes.get('reference-start').value), 0);
 context.document.activeElement = null;
 mark('Status-only and locale renders preserve focused uncommitted numeric input, while explicit change and reset still synchronize the canonical selection');
+
+api.setSource({ original: phrases, settings: longSettings });
+const beforeAuto = changes.length;
+nodes.get('reference-optimize').fire('click');
+assert.equal(changes.length, beforeAuto + 1);
+assert.equal(changes.at(-1).info.wordsMayChange, true);
+near(api.getSettings().startSeconds, 7.85);
+nodes.get('reference-optimize').fire('click');
+assert.equal(changes.length, beforeAuto + 1);
+nodes.get('reference-undo').fire('click');
+assert.equal(api.getSettings().endSeconds, 36);
+nodes.get('reference-redo').fire('click');
+near(api.getSettings().startSeconds, 7.85);
+api.setBusy(true);
+assert.equal(nodes.get('reference-optimize').disabled, true);
+api.setBusy(false);
+api.setSource({original: new Float32Array(original.length), settings});
+assert.equal(nodes.get('reference-optimize').disabled, true);
+mark('One click triggers the transcript check once, remains undoable and disables optimization for busy or silent references');
 
 const files = ['app.js', 'reference-editor.js', 'index.html', ...catalogs];
 const report = { created_at: new Date().toISOString(), node_version: process.version,

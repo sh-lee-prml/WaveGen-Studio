@@ -589,6 +589,43 @@ public:
     }
 };
 
+// Studio writes mono PCM16 WAVs. Stream their peaks in bounded memory so
+// seeking in long recordings needs neither a second download nor a JS decode.
+std::vector<float> waveform_peaks(const fs::path& path) {
+    std::ifstream input(path,std::ios::binary);
+    ensure(bool(input),"Audio file was not found",404);
+    std::array<uint8_t,44> header{};
+    input.read(reinterpret_cast<char*>(header.data()),header.size());
+    const auto* h=header.data();
+    ensure(input&&!std::memcmp(h,"RIFF",4)&&!std::memcmp(h+8,"WAVEfmt ",8)&&
+        u32(h+16)==16&&u16(h+20)==1&&u16(h+22)==1&&u32(h+24)==SAMPLE_RATE&&
+        u16(h+34)==16&&!std::memcmp(h+36,"data",4),"Unsupported recording format",422);
+    const size_t bytes=u32(h+40);
+    ensure(bytes>0&&bytes%2==0&&fs::file_size(path)==header.size()+bytes,"Invalid recording length",422);
+    const size_t samples=bytes/2;
+    std::vector<float> peaks(std::min<size_t>(800,samples),0);
+    std::array<int16_t,8192> buffer;
+    size_t offset=0,bin=0;
+    while(offset<samples){
+        const size_t count=std::min(samples-offset,buffer.size());
+        input.read(reinterpret_cast<char*>(buffer.data()),count*sizeof(int16_t));
+        ensure(bool(input),"Unable to read recording",422);
+        size_t i=0;
+        while(i<count){
+            const size_t end=(bin+1)*samples/peaks.size();
+            const size_t stop=std::min(count,end-offset);
+            int peak=static_cast<int>(peaks[bin]);
+            for(;i<stop;++i)peak=std::max(peak,std::abs(int(buffer[i])));
+            peaks[bin]=float(peak);
+            if(offset+i==end)++bin;
+        }
+        offset+=count;
+    }
+    const float max_peak=*std::max_element(peaks.begin(),peaks.end());
+    if(max_peak>0)for(auto& peak:peaks)peak/=max_peak;
+    return peaks;
+}
+
 class Application {
 public:
     Config cfg;
@@ -1328,6 +1365,10 @@ public:
             ensure(fs::is_regular_file(path),"Voice avatar was not found",404);response.set_content(read_text(path),"image/png");
         });
         server.Get(R"(/api/audio/outputs/([0-9a-f]{32}))",[this](const Request& request,Response& response){std::lock_guard<std::mutex> lock(data_mutex);serve_audio(response,store.output_path(request.matches[1].str()));});
+        server.Get(R"(/api/waveform/outputs/([0-9a-f]{32}))",[this](const Request& request,Response& response){
+            const auto path=store.output_path(request.matches[1].str());
+            json_response(response,Json{{"peaks",waveform_peaks(path)}});
+        });
         server.Get(R"(/api/audio/enhancements/([0-9a-f]{32}))",[this](const Request& request,Response& response){std::lock_guard<std::mutex> lock(data_mutex);const auto id=request.matches[1].str();store.get_reference_enhancement(id);serve_audio(response,store.enhancement_path(id));});
         server.Get(R"(/api/audio/enhancement-inputs/([0-9a-f]{32}))",[this](const Request& request,Response& response){std::lock_guard<std::mutex> lock(data_mutex);const auto id=request.matches[1].str();store.get_reference_enhancement(id);serve_audio(response,store.enhancement_path(id,true));});
         server.Post("/api/shutdown",[this](const Request&,Response& response){json_response(response,Json{{"ok",true}});shutdown_requested=true;shutdown_condition.notify_all();});

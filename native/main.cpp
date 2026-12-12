@@ -189,14 +189,21 @@ static std::string tokenize_characters(const std::string& combined){
     }
     return tokens;
 }
-static std::vector<int64_t> tokenize(const fs::path& vocab_path,const std::string& combined,size_t frames){
+using Vocabulary = std::map<std::string,int64_t>;
+static Vocabulary load_vocabulary(const fs::path& vocab_path){
     std::ifstream in(vocab_path);require(bool(in),"Cannot read vocab.txt");std::map<std::string,int64_t> vocab;std::string line;int64_t index=0;
     while(std::getline(in,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();vocab[line]=index++;}
     require(vocab.count(" ") && vocab.at(" ")==0,"Unexpected vocabulary");
+    return vocab;
+}
+static std::vector<int64_t> tokenize(const Vocabulary& vocab,const std::string& combined,size_t frames){
     const std::string tokens=tokenize_characters(combined);
     std::vector<int64_t> ids(frames,-1);
     for(size_t i=0;i<std::min(tokens.size(),frames);++i){auto it=vocab.find(std::string(1,tokens[i]));ids[i]=it==vocab.end()?0:it->second;}
     return ids;
+}
+static std::vector<int64_t> tokenize(const fs::path& vocab_path,const std::string& combined,size_t frames){
+    return tokenize(load_vocabulary(vocab_path),combined,frames);
 }
 static std::string reference_text_prefix(const std::string& text){
     require(!text.empty(),"Reference transcript is empty");
@@ -406,28 +413,75 @@ struct Prepared {
     std::string frontend_precision;
     std::vector<float> cond,mel_cond,initial;std::vector<int64_t> text;
 };
-static Prepared prepare(const Options& o){
-    auto started=Clock::now();Prepared p;auto audio=read_wav(o.reference);
-    double squares=0;for(float x:audio)squares+=double(x)*x;p.rms=float(std::sqrt(squares/audio.size()));require(p.rms>1e-8f,"Reference audio is silent");
-    if(p.rms<0.1f)for(float& x:audio)x=x*0.1f/p.rms;
+// Keep only the last decoded reference per resident model. Compare sample
+// content so replacing a voice, even with the same duration, invalidates it.
+struct PromptFeatures {
+    std::vector<float> source,scaled,mel;
+    std::string precision;
+    float rms=0;
+};
+static PromptFeatures prepare_prompt(const Options& o, std::vector<float> audio){
+    PromptFeatures prompt;
+    double squares=0;
+    for(float x:audio)squares+=double(x)*x;
+    prompt.rms=float(std::sqrt(squares/audio.size()));
+    require(prompt.rms>1e-8f,"Reference audio is silent");
+    prompt.source=audio;
+    if(prompt.rms<0.1f)for(float& x:audio)x=x*0.1f/prompt.rms;
+    const size_t frames=std::max(size_t(1),audio.size()/FRAME);
+    require(frames<1500,"Reference audio must be under 30 seconds");
+    // The last known FFT frame reaches one hop beyond the prompt. The
+    // generated region is zero conditioning, independent of its final length.
+    audio.resize(frames*FRAME,0);
+    audio.resize(std::max(frames+1,size_t(3))*FRAME,0);
+    auto window=read_binary<float>(o.assets/"hann_window.f32",NFFT);
+    auto filter=read_binary<float>(o.assets/"mel_filter.f32",(NFFT/2+1)*MELS);
+    prompt.precision=o.frontend_precision;
+    if(prompt.precision=="auto"){
+        prompt.precision="fp32";
+        std::ifstream policy(o.assets/"frontend_precision.txt");
+        if(policy){
+            std::getline(policy,prompt.precision);
+            if(!prompt.precision.empty()&&prompt.precision.back()=='\r')prompt.precision.pop_back();
+            std::transform(prompt.precision.begin(),prompt.precision.end(),prompt.precision.begin(),[](unsigned char c){return char(std::tolower(c));});
+        }
+    }
+    require(prompt.precision=="fp32"||prompt.precision=="bf16","Unexpected frontend_precision.txt policy");
+    prompt.mel=mel_frontend(audio,window,filter,frames,prompt.precision=="bf16");
+    prompt.mel.resize(frames*MELS);
+    audio.resize(frames*FRAME);
+    for(float& x:audio)x*=9.0f;
+    prompt.scaled=std::move(audio);
+    return prompt;
+}
+static Prepared prepare_segment(const Options& o,const PromptFeatures& prompt,const Vocabulary& vocab){
+    auto started=Clock::now();
+    Prepared p;
+    p.rms=prompt.rms;
     const std::string ref=reference_text_prefix(o.ref_text);
     normalize_english(ref);normalize_english(o.text);
-    const auto duration=o.generated_samples?estimate_duration_samples(audio.size(),o.generated_samples):estimate_duration(audio.size(),ref.size(),o.text.size(),o.speed);
-    p.prompt=duration.prompt;p.predicted=duration.predicted;p.frames=duration.frames;audio.resize(p.prompt,0);
+    const auto duration=o.generated_samples?estimate_duration_samples(prompt.source.size(),o.generated_samples):estimate_duration(prompt.source.size(),ref.size(),o.text.size(),o.speed);
+    p.prompt=duration.prompt;p.predicted=duration.predicted;p.frames=duration.frames;
     require(duration.generated>0,"Predicted output is empty");
     require(p.frames<=1500,"Prompt plus generated audio exceeds 30 seconds; shorten text/reference");
-    audio.resize(p.frames*FRAME,0);
-    auto window=read_binary<float>(o.assets/"hann_window.f32",NFFT);auto filter=read_binary<float>(o.assets/"mel_filter.f32",(NFFT/2+1)*MELS);
-    p.frontend_precision=o.frontend_precision;
-    if(p.frontend_precision=="auto"){p.frontend_precision="fp32";std::ifstream policy(o.assets/"frontend_precision.txt");if(policy){std::getline(policy,p.frontend_precision);if(!p.frontend_precision.empty()&&p.frontend_precision.back()=='\r')p.frontend_precision.pop_back();std::transform(p.frontend_precision.begin(),p.frontend_precision.end(),p.frontend_precision.begin(),[](unsigned char c){return char(std::tolower(c));});}}
-    require(p.frontend_precision=="fp32"||p.frontend_precision=="bf16","Unexpected frontend_precision.txt policy");
-    p.mel_cond=mel_frontend(audio,window,filter,p.prompt/FRAME,p.frontend_precision=="bf16");
-    p.cond=audio;for(float& x:p.cond)x*=9.0f;
-    p.text=tokenize(o.assets/"vocab.txt",ref+o.text,p.frames);
+    require(p.frames*FRAME>NFFT/2,"Reference plus generated length is too short for reflect padding");
+    p.frontend_precision=prompt.precision;
+    p.cond.resize(p.frames*FRAME,0);
+    std::copy(prompt.scaled.begin(),prompt.scaled.end(),p.cond.begin());
+    p.mel_cond.resize(p.frames*MELS,0);
+    std::copy(prompt.mel.begin(),prompt.mel.end(),p.mel_cond.begin());
+    p.text=tokenize(vocab,ref+o.text,p.frames);
     if(!o.noise_file.empty())p.initial=read_binary<float>(o.noise_file,p.frames*FRAME);
     else{std::mt19937_64 rng(o.seed);std::normal_distribution<float> normal(0,1);p.initial.resize(p.frames*FRAME);for(float& x:p.initial)x=normal(rng);}
     if(!o.dump_dir.empty()){write_binary(o.dump_dir/"wav_cond.f32",p.cond);write_binary(o.dump_dir/"mel_cond.f32",p.mel_cond);write_binary(o.dump_dir/"text_ids.i64",p.text);write_binary(o.dump_dir/"initial_wav.f32",p.initial);}
     p.seconds=elapsed(started);return p;
+}
+static Prepared prepare(const Options& o){
+    const auto started=Clock::now();
+    const auto prompt=prepare_prompt(o,read_wav(o.reference));
+    auto result=prepare_segment(o,prompt,load_vocabulary(o.assets/"vocab.txt"));
+    result.seconds=elapsed(started);
+    return result;
 }
 static std::vector<float> synthesize(Engine& engine,Prepared& p,const Options& o){
     std::vector<float> wav=p.initial,mel(p.frames*MELS,0);const float times[]={0,0.1f,0.25f,0.5f,1};

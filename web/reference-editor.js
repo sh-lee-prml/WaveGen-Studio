@@ -1,6 +1,8 @@
 "use strict";
 (() => {
   const RATE = 24000;
+  const FRAME = RATE / 50; // 20 ms level measurements, independent of the display waveform.
+  const EDGE_MARGIN = Math.round(.15 * RATE);
   const copy = (value) => ({ ...value });
   const translate = (key, parameters) => window.StudioI18n.t(key, parameters);
   function processAudio(original, settings, trimFn, rate = RATE) {
@@ -32,6 +34,76 @@
       normalizationGainDb: gainDb, peakBefore: peak, peakAfter, clippingCount: clipped,
       rms: Math.sqrt(power / samples.length), threshold: trimmed.threshold };
   }
+  // This is an energy estimate, not speech recognition. Use one contiguous
+  // interval and only cut at sustained pauses, so the transcript stays editable.
+  function measureReference(original, settings) {
+    const left = Math.round(settings.startSeconds * RATE);
+    const right = Math.round(settings.endSeconds * RATE);
+    const levels = [], peaks = [];
+    for (let offset = left; offset < right; offset += FRAME) {
+      const stop = Math.min(offset + FRAME, right);
+      let power = 0, peak = 0;
+      for (let i = offset; i < stop; i++) {
+        const sample = original[i];
+        if (!Number.isFinite(sample)) return { issue: "referenceX.invalidSamples" };
+        power += sample * sample;
+        peak = Math.max(peak, Math.abs(sample));
+      }
+      levels.push(Math.sqrt(power / (stop - offset)));
+      peaks.push(peak);
+    }
+    const sorted = levels.slice().sort((a, b) => a - b);
+    const loudest = sorted.at(-1);
+    if (!loudest || loudest < 1e-5) return { issue: "error.audioSilent" };
+    const floor = sorted[Math.floor(sorted.length * .1)];
+    const speechLevel = Math.max(sorted[Math.floor(sorted.length * .9)], loudest * .1);
+    // An unvarying signal may be a fan, music, or closely spaced speech.
+    // Avoid magnifying it or inventing word boundaries in this case.
+    const lowContrast = floor > speechLevel * .35;
+    const threshold = Math.max(1e-5, speechLevel * .04, Math.min(floor * 3, speechLevel * .22));
+    const phrases = [];
+    let active = 0, previous = -Infinity;
+    for (let i = 0; i < levels.length; i++) {
+      if (levels[i] < threshold) continue;
+      if (i - previous > 16) phrases.push({ start: i, active: 0 });
+      const phrase = phrases.at(-1);
+      phrase.end = i + 1;
+      phrase.active++;
+      active++;
+      previous = i;
+    }
+    if (active < 5) return { issue: "error.audioTooShort" };
+    const duration = (right - left) / RATE;
+    let start = left, end = right, best = -Infinity;
+    if (duration > 10 && !lowContrast) {
+      for (let i = 0; i < phrases.length; i++) {
+        const first = Math.max(left, left + phrases[i].start * FRAME - EDGE_MARGIN);
+        let voiced = 0;
+        for (let j = i; j < phrases.length; j++) {
+          voiced += phrases[j].active / 50;
+          const last = Math.min(right, left + phrases[j].end * FRAME + EDGE_MARGIN);
+          const seconds = (last - first) / RATE;
+          if (seconds > 10) break;
+          if (seconds < 3 || voiced < 1.2) continue;
+          const clipped = peaks.slice(phrases[i].start, phrases[j].end).some(value => value >= 32767 / 32768);
+          const score = voiced / seconds - .05 * Math.abs(seconds - 6) - (clipped ? 1 : 0);
+          if (score > best) { best = score; start = first; end = last; }
+        }
+      }
+    }
+    let peak = 0;
+    for (let i = start; i < end; i++) peak = Math.max(peak, Math.abs(original[i]));
+    const needsSelection = duration > 10 && best === -Infinity;
+    const quiet = peak < .15 && !lowContrast;
+    return {
+      lowContrast, needsSelection, quiet, clipped: peaks.some(value => value >= 32767 / 32768),
+      level: 20 * Math.log10(speechLevel),
+      next: {
+        startSeconds: start / RATE, endSeconds: end / RATE,
+        trimEnabled: true, normalizeEnabled: settings.normalizeEnabled || quiet || peak > .95
+      }
+    };
+  }
   function createHistory(initial) {
     let entries = [copy(initial)], index = 0;
     return {
@@ -53,6 +125,7 @@
     return result;
   }
   let bridge = null, source = null, history = null, busy = false, selectionUrl = "", drag = null, processed = null, localError = "", peakCache = null, invalidRange = null;
+  let analysis = null, optimizationNotice = "";
   const $ = (id) => document.getElementById(id);
   function stop() { const player = $("reference-selection-player"); if (player) player.pause(); }
   function release() {
@@ -63,7 +136,30 @@
   }
   function clear() {
     release(); source = null; history = null; drag = null; processed = null; localError = ""; busy = false; peakCache = null; invalidRange = null;
+    analysis = null; optimizationNotice = "";
     if ($("reference-editor")) $("reference-editor").hidden = true;
+  }
+  function renderOptimization() {
+    const settings = history.current;
+    const action = $("reference-optimize");
+    action.disabled = busy || !!invalidRange || !!analysis.issue;
+    $("reference-play-prepared").disabled = busy || !!invalidRange || !bridge.canPreview?.();
+    const notices = [];
+    if (analysis.issue) notices.push(bridge.t(analysis.issue));
+    else {
+      notices.push(bridge.t("referenceX.sourceLevel", { level: analysis.level.toFixed(1) }));
+      if (analysis.lowContrast) notices.push(bridge.t("referenceX.lowContrast"));
+      if (analysis.needsSelection && (!processed || processed.samples.length > 10 * RATE)) notices.push(bridge.t("referenceX.manualRange"));
+      else if ((processed ? processed.samples.length / RATE : settings.endSeconds - settings.startSeconds) < 3) notices.push(bridge.t("referenceX.short"));
+      else if (!optimizationNotice && (analysis.next.startSeconds !== settings.startSeconds || analysis.next.endSeconds !== settings.endSeconds)) {
+        notices.push(bridge.t("referenceX.phraseFound"));
+      }
+      if (analysis.quiet && !settings.normalizeEnabled) notices.push(bridge.t("referenceX.lowLevel"));
+      if (analysis.clipped && !processed?.clippingCount) notices.push(bridge.t("referenceX.clipped"));
+    }
+    $("reference-analysis").textContent = notices.join(" ");
+    $("reference-optimized").textContent = optimizationNotice ? bridge.t(optimizationNotice) : "";
+    $("reference-optimized").hidden = !optimizationNotice;
   }
   function draw(settings = history?.current) {
     if (!source || !settings) return;
@@ -86,8 +182,11 @@
   function render(syncRange = false) {
     if (!bridge || !source || !history) return;
     const settings = history.current;
+    if (!analysis) analysis = measureReference(source, settings);
+    renderOptimization();
     $("reference-editor").hidden = false;
     for (const element of $("reference-editor").querySelectorAll("[data-reference-label]")) element.textContent = bridge.t(element.dataset.referenceLabel);
+    refreshPreviewLabel();
     $("reference-waveform").setAttribute("aria-label", bridge.t("referenceX.waveform"));
     $("reference-selection-player").setAttribute("aria-label", bridge.t("referenceX.selectionPreview"));
     for (const [id, field] of [["reference-start", "startSeconds"], ["reference-end", "endSeconds"]]) {
@@ -118,6 +217,7 @@
   }
   function emit(previous, next) {
     release(); processed = null; localError = ""; invalidRange = null;
+    analysis = null; optimizationNotice = "";
     bridge.onChange(next, { wordsMayChange: previous.startSeconds !== next.startSeconds || previous.endSeconds !== next.endSeconds || previous.trimEnabled !== next.trimEnabled });
     render(true);
   }
@@ -141,16 +241,28 @@
   }
   function setSource({ original, settings }) {
     release(); source = original; processed = null; localError = ""; drag = null; peakCache = null; invalidRange = null;
+    analysis = null; optimizationNotice = "";
     history = createHistory({ startSeconds: settings?.startSeconds ?? 0, endSeconds: settings?.endSeconds ?? original.length / RATE,
       trimEnabled: settings?.trimEnabled !== false, normalizeEnabled: settings?.normalizeEnabled === true });
     render(true);
   }
   function setProcessed(value) { processed = value; render(); }
   function setBusy(value) { busy = !!value; render(); }
+  function refreshPreviewLabel() {
+    const player = $("reference-player");
+    const active = player && !player.paused && !player.ended;
+    $("reference-play-prepared").textContent = bridge.t(active ? "referenceX.stop" : "referenceX.playPrepared");
+  }
   function init(options) {
     bridge = options;
     $("reference-editor").innerHTML = `<div class="reference-editor-heading"><h3 data-reference-label="referenceX.title"></h3><span id="reference-original-length"></span></div>
-      <p class="reference-guide" data-reference-label="referenceX.guide"></p><canvas id="reference-waveform" role="img" aria-describedby="reference-range-hint reference-range-summary"></canvas>
+      <div class="reference-assistant">
+        <p id="reference-analysis"></p>
+        <div class="reference-toolbar"><button class="button button-primary" type="button" id="reference-optimize" data-reference-label="referenceX.optimize" aria-describedby="reference-analysis"></button>
+        <button class="button button-outline" type="button" id="reference-play-prepared" data-reference-label="referenceX.playPrepared"></button></div>
+        <p id="reference-optimized" role="status" hidden></p>
+      </div>
+      <canvas id="reference-waveform" role="img" aria-describedby="reference-range-hint reference-range-summary"></canvas>
       <p class="reference-editor-help" id="reference-range-hint" data-reference-label="referenceX.rangeHint"></p>
       <div class="reference-range-fields"><label><span data-reference-label="referenceX.start"></span><input id="reference-start" type="number" min="0" step="0.001" inputmode="decimal" aria-describedby="reference-editor-error"></label><label><span data-reference-label="referenceX.end"></span><input id="reference-end" type="number" min="0.05" step="0.001" inputmode="decimal" aria-describedby="reference-editor-error"></label></div>
       <p class="reference-range-summary" id="reference-range-summary" role="status"></p>
@@ -158,7 +270,24 @@
       <audio id="reference-selection-player" controls preload="metadata" hidden></audio>
       <label class="reference-normalize-option"><input id="reference-normalize" type="checkbox"><span data-reference-label="referenceX.normalize"></span></label><p class="reference-editor-help" data-reference-label="referenceX.normalizeHint"></p>
       <div class="reference-quality" id="reference-quality" hidden><span id="reference-quality-summary"></span><span id="reference-gain"></span><p id="reference-level-warning" role="status" hidden></p></div>
-      <p class="reference-editor-help" data-reference-label="referenceX.recommend"></p><p class="reference-editor-help" data-reference-label="referenceX.noAutoCheck"></p><div class="inline-error" id="reference-editor-error" role="alert" hidden></div>`;
+      <p class="reference-editor-help" data-reference-label="referenceX.recommend"></p><div class="inline-error" id="reference-editor-error" role="alert" hidden></div>`;
+    $("reference-optimize").addEventListener("click", () => {
+      if (!analysis?.next || busy || invalidRange) return;
+      const previous = history.current;
+      const next = analysis.next;
+      const rangeChanged = next.startSeconds !== previous.startSeconds || next.endSeconds !== previous.endSeconds;
+      commit(next);
+      if (rangeChanged) optimizationNotice = "referenceX.rangeApplied";
+      else if (previous.normalizeEnabled !== next.normalizeEnabled || !previous.trimEnabled) optimizationNotice = "referenceX.levelApplied";
+      else optimizationNotice = "referenceX.kept";
+      renderOptimization();
+    });
+    $("reference-play-prepared").addEventListener("click", () => {
+      if (busy || invalidRange || !bridge.canPreview?.()) return;
+      stop();
+      bridge.onPlayPrepared();
+    });
+    for (const event of ["play", "pause", "ended", "emptied"]) $("reference-player")?.addEventListener(event, refreshPreviewLabel);
     const numeric = (id) => String($(id).value).trim() === "" ? NaN : Number($(id).value);
     for (const [id, field] of [["reference-start", "startSeconds"], ["reference-end", "endSeconds"]]) $(id).addEventListener("change", () => commit({ ...history.current, ...invalidRange, [field]: numeric(id) }));
     $("reference-normalize").addEventListener("change", () => commit({ ...history.current, normalizeEnabled: $("reference-normalize").checked }));
@@ -198,5 +327,5 @@
   }
   window.StudioReferenceEditor = { init, clear, setSource, setProcessed, setBusy, stop, refreshLocale: render,
     getSettings: () => history?.current || null, changeSettings: (value) => history && commit({ ...history.current, ...value }),
-    processAudio, createHistory, waveformPeaks };
+    processAudio, measureReference, createHistory, waveformPeaks };
 })();

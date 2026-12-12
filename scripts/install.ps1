@@ -24,4 +24,9 @@ if (!(Test-Path -LiteralPath (Join-Path $env:SystemRoot 'System32/vcruntime140.d
     Write-Warning 'Microsoft Visual C++ x64 runtime is required. Install it from https://aka.ms/vc14/vc_redist.x64.exe or rerun with -InstallVcRuntime. It is not mirrored in this release.'
 }
 $manifest=Get-ReleaseManifest -ReleaseTag $ReleaseTag -ManifestPath $ManifestPath -CacheDirectory $CacheDirectory
-Install-VerifiedRelease -Manifest $manifest -InstallDirectory $InstallDirectory -CacheDirectory $CacheDirectory -Models $Models -Offline:([bool]$ManifestPath)
+$installLock = Open-StudioLock $InstallDirectory 'install'
+try {
+    Install-VerifiedRelease -Manifest $manifest -InstallDirectory $InstallDirectory -CacheDirectory $CacheDirectory -Models $Models -Offline:([bool]$ManifestPath)
+} finally {
+    $installLock.Dispose()
+}

@@ -11,6 +11,13 @@ vm.createContext(sandbox);`);
 const tests=String.raw`
 (async()=>{
   await flush();const t=sandbox.__test,tr=sandbox.window.StudioI18n.t;
+  let waveformRequests=0;
+  const originalFetch=sandbox.fetch;
+  sandbox.fetch=(url,options)=>{
+    if(!url.startsWith('/api/waveform/outputs/')) return originalFetch(url,options);
+    waveformRequests++;
+    return response({peaks:[0,0.5,1,0.1]});
+  };
   const ready=()=>{status={...status,state:'ready',request_id:'',can_cancel:false,cancel_requested:false,enhancement:{available:true,loaded:true}};t.state.status=status;t.state.connected=true;};
   ready();t.state.history=[];history=[];t.state.activeResultId='';t.renderResults();
   assert.equal(elements.get('show-output').hidden,true);assert.equal(elements.get('output-status').textContent,'');assert.equal(scrollCalls.length,0);assert.equal(mediaPlayCount,0);
@@ -35,6 +42,41 @@ const tests=String.raw`
   assert.equal(elements.get('output-status').textContent,tr('output.ready'));assert.equal(elements.get('current-output').getAttribute('aria-busy'),undefined);assert.equal(document.activeElement,editingFocus);assert.equal(scrollCalls.length,0);assert.equal(mediaPlayCount,0);assert(t.state.modal);
   t.closeVoiceEditor(true);
   passed('A finished request exposes its player while preserving an unrelated open voice editor and never autoplaying');
+  await flush();
+  const wave=elements.get('result-waveform'), seek=elements.get('result-seek');
+  assert.equal(wave.hidden,false);
+  assert.equal(elements.get('result-peaks').getAttribute('d'),'M64 39v2M192 21v38M320 3v74M448 36v8');
+  assert.equal(seek.max,'3.5');
+  seek.value='1.75';seek.listeners.input[0]();
+  assert.equal(elements.get('generated-player').currentTime,1.75);
+  assert.equal(elements.get('result-progress').getAttribute('width'),'256');
+  assert.equal(seek.getAttribute('aria-valuetext'),'0:01 / 0:03');
+  const loadingPlayer=elements.get('generated-player');
+  loadingPlayer.readyState=0;
+  for (const seconds of ['0.8','2.2']) { seek.value=seconds;seek.listeners.input[0](); }
+  assert.equal(loadingPlayer.currentTime,1.75);
+  assert.equal(seek.value,'2.2');
+  loadingPlayer.duration=3.5;loadingPlayer.readyState=1;
+  loadingPlayer.listeners.loadedmetadata[0]();
+  assert.equal(loadingPlayer.currentTime,2.2);
+  assert.equal(mediaPlayCount,0);
+  passed('A paused take accepts an early scrub and seeks once to the final position when WAV metadata arrives');
+  assert.equal(elements.get('compare-reference').hidden,false);
+  const reference=elements.get('result-reference-player');
+  elements.get('compare-reference').click();
+  assert.equal(reference.paused,false);
+  assert.equal(new URL(reference.src).pathname,voice.audio_url);
+  t.state.voices[0].updated_at='2026-12-12T00:00:00Z';t.renderVoices();
+  assert.equal(reference.paused,true);assert.equal(reference.src,undefined);
+  elements.get('compare-reference').click();assert.equal(reference.paused,false);
+  seek.listeners.keydown[0]({key:' ',preventDefault(){}});
+  assert.equal(reference.paused,true);
+  assert.equal(elements.get('generated-player').paused,false);
+  documentListeners.get('play')({target:reference});
+  assert.equal(elements.get('generated-player').paused,false);
+  elements.get('compare-generated').click();
+  assert.equal(elements.get('generated-player').paused,true);
+  passed('Native peak envelope, waveform seeking, keyboard toggling and saved-reference comparison use the active recording');
   const player=elements.get('generated-player');player.currentTime=1.25;await player.play();elements.get('result-details').open=true;
   const playbackCount=mediaPlayCount;const focusPlayer=elements.get('reuse-result');focusPlayer.focus();
   for(const locale of ['en','ko','zh','ja']){
@@ -42,6 +84,7 @@ const tests=String.raw`
     assert.equal(elements.get('result-details-label').textContent,tr('output.details'));assert.equal(elements.get('output-status').textContent,tr('output.ready'));
   }
   await t.refreshHistory(first.id);assert.equal(elements.get('generated-player'),player);assert.equal(mediaPlayCount,playbackCount);assert.equal(scrollCalls.length,0);
+  assert.equal(waveformRequests,1);
   passed('Locale changes and history refresh preserve the same audio node, playback position, disclosure state and keyboard focus');
   elements.get('show-output').click();assert.equal(document.activeElement,elements.get('current-output'));assert.equal(scrollCalls.length,1);assert.equal(scrollCalls[0].id,'current-output');assert.equal(mediaPlayCount,playbackCount);
   passed('View audio provides one explicit keyboard-accessible jump without starting playback');
@@ -69,6 +112,28 @@ const tests=String.raw`
   const replacementPlayer=elements.get('generated-player');replacementPlayer.paused=false;assert.doesNotThrow(queuedOldToggle);assert.equal(replacementPlayer.paused,false);
   comparison.open=false;assert.doesNotThrow(queuedOldToggle);assert.equal(replacementPlayer.paused,false);
   passed('A queued toggle from a detached comparison neither throws during generation nor pauses a replacement player; live progress has no busy ancestor');
+  let finishWaveform,staleSignal;
+  sandbox.fetch=(url,options)=>{
+    if(url.endsWith('/old'))return new Promise(resolve=>{finishWaveform=resolve;staleSignal=options.signal;});
+    if(url.endsWith('/new'))return response({peaks:[0.25]});
+    return originalFetch(url,options);
+  };
+  t.state.history=[{...first,id:'old'},{...first,id:'new',voice_id:'missing'}];
+  t.state.activeResultId='old';t.renderResults();
+  t.state.activeResultId='new';t.renderResults();
+  assert.equal(staleSignal.aborted,true);
+  finishWaveform(response({peaks:[1,1]}));await flush();
+  assert.equal(elements.get('result-peaks').getAttribute('d'),'M256 31v18');
+  assert.equal(elements.get('compare-reference').hidden,true);
+  passed('A new take cancels stale peak requests and a missing voice never substitutes the selected draft voice');
+  const preserved=JSON.stringify(t.currentDraft()),requestCount=generatedRequests.length;
+  elements.get('nav-recordings').click();
+  elements.get('generate-button').disabled=false;
+  elements.get('generation-text').listeners.keydown[0]({ctrlKey:true,key:'Enter',preventDefault(){assert.fail('Hidden editor captured Enter');}});
+  assert.equal(generatedRequests.length,requestCount);
+  elements.get('history-list').listeners.click[0]({target:{closest:()=>({dataset:{resultId:'new'}})}});
+  assert.equal(JSON.stringify(t.currentDraft()),preserved);assert.equal(elements.get('create-view').hidden,false);
+  passed('Browsing history never submits hidden draft shortcuts or overwrites the current script and settings');
   assert.equal((html.match(/id="result-player"/g)||[]).length,1);assert.equal((html.match(/id="current-output"/g)||[]).length,1);
   const outputStart=html.indexOf('id="current-output"'),historyStart=html.indexOf('class="results-section history-section"'),generateStart=html.indexOf('id="generate-button"');
   assert(generateStart<outputStart&&outputStart<historyStart);assert(!html.slice(outputStart,historyStart).includes('id="history-list"'));

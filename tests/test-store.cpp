@@ -23,6 +23,15 @@ int main(int argc,char** argv){
         bool rejected=false;try{again.save_voice(id,"Bad",saved.at("reference_text"),std::string("not a WAV"),std::nullopt,Json::object());}catch(...){rejected=true;}
         check(rejected&&again.get_voice(id).at("name")=="My retained voice","Invalid audio write did not roll back");
         check(studio::read_json(root/"version.json").at("version")==WAVEGEN_STUDIO_VERSION,"Generated version differs from release");
+        const auto waveform=config.data_dir/"peaks.wav";
+        write_wav(waveform,{0,0,0});
+        check(studio::waveform_peaks(waveform)==std::vector<float>({0,0,0}),"Silent waveform must stay finite");
+        std::vector<float> signal(32193,0);
+        signal.front()=-0.25f;signal[8192]=0.5f;signal.back()=-0.125f;
+        write_wav(waveform,signal);
+        const auto peaks=studio::waveform_peaks(waveform);
+        check(peaks.size()==800&&peaks[203]==1&&std::abs(peaks.front()-0.5f)<0.001f&&
+              std::abs(peaks.back()-0.25f)<0.001f,"Waveform lost boundary samples");
         std::cout<<"Passed public Store checks: starter presets, transcripts, edit/reopen, trash/restart/restore, immutable reference, invalid-write rollback. No GPU.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

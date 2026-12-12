@@ -277,7 +277,10 @@ def main():
             for name in ['LICENSE','THIRD_PARTY_NOTICES.md','README.md','README_KO.md','CONTRIBUTING.md']:
                 entries[name] = REPO/name
             for name in ['Install-WaveGen-Studio.cmd','Update-WaveGen-Studio.cmd','Launch-WaveGen-Studio.cmd',
-                         'scripts/install.ps1','scripts/update.ps1','scripts/package-common.ps1']:
+                         'scripts/install.ps1','scripts/update.ps1','scripts/package-common.ps1',
+                         'scripts/launch.ps1','scripts/auto-update.ps1',
+                         'Install-Agent-Skill.cmd','scripts/install-agent-skill.ps1',
+                         'skills/wavegen-studio/SKILL.md','skills/wavegen-studio/scripts/speak.ps1']:
                 entries[name] = REPO/name
             for folder in ['docs','licenses']:
                 for path in (REPO/folder).rglob('*'):

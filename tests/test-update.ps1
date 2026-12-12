@@ -72,4 +72,70 @@ Must-Fail {Apply $three} 'Injected commit error did not fail'
 Remove-Item Function:\Copy-Item
 Check ((Get-Content -Raw (Join-Path $installation 'first.txt'))-eq'new' -and (Get-Content -Raw (Join-Path $installation 'second.txt'))-eq'second new') 'Failed commit was not rolled back'
 Check ((Get-FileDigest (Join-Path $installation 'data/voices/private.json'))-eq$privateHash) 'Rollback touched private data'
+. (Join-Path $PSScriptRoot '../scripts/auto-update.ps1')
+Check (Test-NewerStudioRelease '0.3.0-beta.10' '0.3.0-beta.2') 'Beta numbers must be compared numerically'
+Check (Test-NewerStudioRelease '0.3.0' '0.3.0-beta.10') 'Stable release did not supersede beta'
+Check (!(Test-NewerStudioRelease '0.3.0-beta.10' '0.3.0')) 'Stable release regressed to its own beta'
+Check (!(Test-NewerStudioRelease '0.2.0' '0.3.0-beta.1')) 'Older stable release was accepted'
+Check (!(Test-NewerStudioRelease '0.3.0-beta.1' '0.3.0-beta.1')) 'Same version was accepted'
+Check (!(Test-NewerStudioRelease '0.3.0-preview' '0.2.0-beta.1')) 'Unknown release channel was accepted'
+$lock = Open-StudioLock $installation 'install'
+try {
+    Must-Fail { Open-StudioLock $installation 'install' } 'A second concurrent installer acquired the lock'
+} finally { $lock.Dispose() }
+
+# Simulate the public releases endpoint. The test still verifies a real ZIP and
+# hands it to the ordinary offline installer without contacting the network.
+$upgrade = New-Release '0.3.0-beta.1' @{'first.txt'='automatic';'second.txt'='test'}
+$upgrade | Add-Member -NotePropertyName tag -NotePropertyValue ('v'+$upgrade.version)
+$app = $upgrade.assets[0]
+$zipName = "WaveGen-Studio-$($upgrade.version)-app-windows-x64.zip"
+$autoCache = Join-Path $installation 'downloads/auto-update'
+New-Item -ItemType Directory -Path $autoCache -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $cache $app.name) -Destination (Join-Path $autoCache $zipName)
+$app.name = $zipName
+$app.url = "https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/$($upgrade.tag)/$zipName"
+$upgrade.assets[1].sha256 = 'a'*64
+Check (!(Get-CompatibleStudioApp $upgrade $installed)) 'Changed runtime triggered an automatic download'
+$upgrade.assets[1].sha256 = $installed.assets[1].sha256
+$upgrade.assets[2].sha256 = $installed.assets[2].sha256
+$manifestFile = Join-Path $caseRoot 'auto.json'
+$upgrade | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestFile -Encoding utf8
+$digest = Get-FileDigest $manifestFile
+$cached = Join-Path $autoCache "$digest.json"
+Copy-Item -LiteralPath $manifestFile -Destination $cached
+$pending = Join-Path $autoCache 'pending.json'
+$script:releaseRequests = 0
+function Invoke-RestMethod {
+    param($Uri, $TimeoutSec, $Headers)
+    $script:releaseRequests++
+    return [pscustomobject]@{draft=$false;tag_name=$upgrade.tag;assets=@(
+        [pscustomobject]@{name='manifest.json';size=(Get-Item $cached).Length;digest="sha256:$digest"},
+        [pscustomobject]@{name=$app.name;size=$app.size;digest="sha256:$($app.sha256)"}
+    )}
+}
+$optOut = Join-Path $installation 'Disable-Auto-Update.txt'
+New-Item -ItemType File -Path $optOut | Out-Null
+Save-StudioUpdate $installation
+Check ($script:releaseRequests -eq 0) 'Disabled update still contacted GitHub'
+Remove-Item -LiteralPath $optOut
+Save-StudioUpdate $installation
+Check ((Test-Path -LiteralPath $pending) -and (Get-FileDigest (Join-Path $installation 'first.txt')) -eq $snapshot) 'Background check installed a release or did not stage it'
+New-Item -ItemType File -Path $optOut | Out-Null
+Install-PendingStudioUpdate $installation
+Check (Test-Path -LiteralPath $pending) 'Opt-out did not suspend the pending update'
+Remove-Item -LiteralPath $optOut
+$ticket = Get-Content -Raw -LiteralPath $pending
+[IO.File]::AppendAllText($cached, ' ')
+Must-Fail {Install-PendingStudioUpdate $installation} 'A modified cached manifest was accepted'
+Check ((Get-FileDigest (Join-Path $installation 'first.txt')) -eq $snapshot) 'Invalid update changed the installation'
+Copy-Item -LiteralPath $manifestFile -Destination $cached -Force
+[IO.File]::WriteAllText($pending, $ticket)
+Install-PendingStudioUpdate $installation
+Check ((Get-Content -Raw (Join-Path $installation 'first.txt')) -eq 'automatic') 'Staged update did not apply'
+Check ((Get-FileDigest (Join-Path $installation 'data/voices/private.json')) -eq $privateHash) 'Automatic update modified voice data'
+Save-StudioUpdate $installation
+Check ($script:releaseRequests -eq 1) 'Automatic check repeated within 24 hours'
+Remove-Item Function:\Invoke-RestMethod
 Write-Host "Passed $checks installer/update checks; offline synthetic archives only."
+& (Join-Path $PSScriptRoot 'test-agent-skill.ps1')

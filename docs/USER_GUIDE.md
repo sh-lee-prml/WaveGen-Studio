@@ -10,6 +10,27 @@ The latest output is beside the composer on wide screens and immediately below G
 
 Open **Recordings** to find earlier takes, or return to **Create** to continue your draft. The theme control in the header lets you switch between white and black. Your draft, theme choice, and interface language are saved in the browser. The app stores audio separately in `data/`.
 
+Select **Generated** and **Saved reference** to compare the output with the voice used for that recording. The reference is the current saved version of that profile. Click or drag on the waveform to seek. With the waveform focused, use the arrow keys to scrub and Space to play or pause.
+
+## Agent skill
+
+After installing Studio, double-click **Install-Agent-Skill.cmd** and choose Codex, Claude Code, or both. This installs the skill for your Windows account. The saved local Studio path lets the skill start the app without opening a browser. Run the installer again to refresh the skill or point it to a moved installation. The normal app updater leaves your agent directories alone.
+
+**Example requests**
+
+- Codex · `$wavegen-studio List the voices available on this PC.`
+- Claude Code · `/wavegen-studio Read script.txt with Iris in Flash and save intro.wav.`
+- Either agent · “Use WaveGen Studio to narrate this English paragraph in my saved narrator voice.”
+
+Alternatively, install the skill from this repository with a GitHub CLI that supports `gh skill`. Run the command for your agent. With this method, start Studio first or tell the agent your installed Studio directory.
+
+```powershell
+gh skill install sh-lee-prml/WaveGen-Studio wavegen-studio --agent codex --scope user --pin v0.3.0-beta.1
+gh skill install sh-lee-prml/WaveGen-Studio wavegen-studio --agent claude-code --scope user --pin v0.3.0-beta.1
+```
+
+The skill uses English text and WaveGen Studio on the same Windows PC. New recordings appear in Studio as well as at the requested WAV path. The helper refuses to overwrite an existing output. To uninstall the skill, remove only the `wavegen-studio` folder under `~/.agents/skills/` for Codex or `~/.claude/skills/` for Claude Code. [Skill source](../skills/wavegen-studio/SKILL.md)
+
 ## Length, speed, and seed
 
 The length preview estimates the output audio, not processing time. Expand it to see the proposed text sections. Long-text splitting is enabled by default; text is divided at sentence or word boundaries and joined into one output. The current request limit is 5,000 UTF-8 bytes. Speech may vary at section boundaries.
@@ -19,6 +40,8 @@ Under **More settings**, set a seed, choose a new random seed, or enable a new s
 Automatic duration uses the text and reference. Target duration accepts 0.2–600 seconds for the new output, including section gaps; it disables speed control. This controls synthesis duration rather than stretching finished audio. Very short targets may be rejected; excessive targets can create unusual pauses. Start near the estimated duration.
 
 ## Reference audio
+
+**Auto-optimize** analyzes the selected audio locally. For clips longer than ten seconds it looks for a continuous 3–10 second passage bounded by pauses. If it cannot find a reliable break, select the phrase yourself. It trims the edges and can adjust the peak of a very quiet or loud clip. Listen to both versions, then keep or undo the changes. When the selected words change, update the transcript before saving. For an existing profile, open **Settings → Edit / optimize reference**.
 
 Choose **Add your voice** to register a new voice, or open an existing voice's settings. Use one speaker, a complete English sentence, and a clean 3–10 second reference. Use your own recording or one you have permission to use. Reference Text must match what is spoken, including the selected words after any cut.
 

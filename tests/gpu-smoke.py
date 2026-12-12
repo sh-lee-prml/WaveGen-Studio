@@ -43,6 +43,8 @@ def main():
             assert wav.getnframes()==item['samples']>0
             frames=wav.readframes(wav.getnframes())
             assert any(frames)
+        peaks=request('/api/waveform/outputs/'+item['id'])['peaks']
+        assert len(peaks)==800 and min(peaks)>=0 and max(peaks)==1
         return {'id':item['id'],'sha256':hashlib.sha256(raw).hexdigest(),'samples':item['samples'],
                 'model_id':item.get('model_id'),'enhanced':item.get('enhanced',False)}
 

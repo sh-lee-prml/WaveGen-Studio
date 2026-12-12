@@ -1,9 +1,19 @@
 "use strict";
 (() => {
   const messages = {
+    "referenceX.optimize": ["Auto-optimize", "자동 최적화", "自动优化", "自動最適化"],
+    "referenceX.playPrepared": ["Preview result", "결과 미리 듣기", "试听结果", "仕上がりを聴く"],
+    "referenceX.sourceLevel": ["Estimated source level {level} dBFS.", "원본의 추정 음량은 {level} dBFS입니다.", "原始音量估计为 {level} dBFS。", "元の音量は推定 {level} dBFS です。"],
+    "referenceX.lowContrast": ["Levels are nearly constant. Check for background noise before raising the volume.", "음량 변화가 작습니다. 볼륨을 올리기 전에 배경 소음을 확인하세요.", "音量变化很小。调高音量前请检查背景噪声。", "音量の変化が少ないため、増幅前に背景ノイズを確認してください。"],
+    "referenceX.manualRange": ["No clear 3–10 second phrase found. Select a complete sentence on the waveform.", "뚜렷한 3~10초 구간을 찾지 못했습니다. 파형에서 온전한 문장을 선택하세요.", "未找到清晰的 3–10 秒片段。请在波形上选取完整的一句话。", "明瞭な3〜10秒の区間が見つかりません。波形で一文を選択してください。"],
+    "referenceX.phraseFound": ["Auto-optimize can select a shorter passage between pauses.", "자동 최적화로 말 사이의 쉼을 기준으로 더 짧은 구간을 선택할 수 있습니다.", "自动优化可以根据停顿选择较短的片段。", "自動最適化で間を手がかりに短い区間を選択できます。"],
+    "referenceX.lowLevel": ["Quiet recording. Auto-optimize can raise it by up to 12 dB.", "녹음이 작습니다. 자동 최적화로 최대 12 dB까지 높일 수 있습니다.", "录音偏轻。自动优化可将音量提高最多 12 dB。", "小さな音量です。自動最適化で最大12 dB増幅できます。"],
+    "referenceX.short": ["Try a longer recording with a complete sentence.", "온전한 한 문장이 담긴 더 긴 녹음을 권장합니다.", "建议使用包含完整句子的更长录音。", "一文が入った、より長い録音をおすすめします。"],
+    "referenceX.rangeApplied": ["Selected a passage at pauses. Listen and match the transcript to the new selection.", "쉼을 기준으로 구간을 선택했습니다. 결과를 듣고 대사를 새 구간에 맞춰 주세요.", "已根据停顿选择片段。请试听并核对新片段的文字。", "間で区間を選びました。聴き直して文章を新しい範囲に合わせてください。"],
+    "referenceX.levelApplied": ["Updated the audio settings. Compare the result with the selected source below.", "음성 설정을 조정했습니다. 아래 선택 구간의 원본과 비교해 보세요.", "已调整音频设置。请与下方所选原始片段比较。", "音声設定を調整しました。下の選択範囲の原音と比べてください。"],
+    "referenceX.kept": ["Kept the current settings. Listen before saving.", "현재 설정을 유지했습니다. 저장하기 전에 들어보세요.", "已保留当前设置。保存前请试听。", "現在の設定を維持しました。保存前に聴いてください。"],
     "referenceX.open": ["Edit / optimize reference", "참조 음성 편집 / 최적화", "编辑 / 优化参考音频", "参照音声を編集・調整"],
     "referenceX.title": ["Prepare your reference", "참조 음성 다듬기", "准备参考音频", "参照音声を整える"],
-    "referenceX.guide": ["1. Keep a clear phrase. 2. Listen to the prepared audio. 3. Match its words below.", "1. 또렷한 한 구간을 남기세요. 2. 다듬은 음성을 들어보세요. 3. 아래 대사를 맞추세요.", "1. 保留清晰的一段。2. 试听处理后的音频。3. 核对下方文字。", "1. 明瞭な一節を選ぶ。2. 調整後の音声を聴く。3. 下の文章と照合する。"],
     "referenceX.waveform": ["Original audio waveform. Drag to choose the region to keep, or enter start and end times below.", "원본 음성 파형. 드래그하거나 아래 시작·종료 시간을 입력해 남길 구간을 선택하세요.", "原始音频波形。拖动选择保留区域，或在下方输入起止时间。", "元の音声波形。ドラッグするか、下に開始・終了時刻を入力して残す範囲を選びます。"],
     "referenceX.rangeHint": ["Only the highlighted region is kept. Changes stay reversible until you save.", "강조된 구간만 남겨요. 저장 전에는 되돌릴 수 있어요.", "仅保留高亮区域。保存前可撤销更改。", "ハイライトした範囲だけを残します。保存前は変更を取り消せます。"],
     "referenceX.start": ["Start (seconds)", "시작 (초)", "开始（秒）", "開始（秒）"],
@@ -21,7 +31,6 @@
     "referenceX.gain": ["Volume change {gain} dB", "볼륨 변화 {gain} dB", "音量变化 {gain} dB", "音量変更 {gain} dB"],
     "referenceX.quality": ["Prepared {duration}s · peak {peak} dBFS", "완성 {duration}초 · 피크 {peak} dBFS", "处理后 {duration} 秒 · 峰值 {peak} dBFS", "調整後 {duration}秒 · ピーク {peak} dBFS"],
     "referenceX.recommend": ["Aim for 3–10 seconds of one speaker, with complete words and little background noise.", "한 사람의 말이 또렷하고 배경 소음이 적은 3–10초 구간을 권장해요. 단어 중간을 자르지 마세요.", "建议选择单人说话、词句完整、背景噪声较少的 3–10 秒片段。", "一人の声が明瞭で、単語が途切れず、背景音の少ない3〜10秒をおすすめします。"],
-    "referenceX.noAutoCheck": ["Noise and transcript accuracy are not checked automatically. Listen and verify them yourself.", "잡음과 대사 정확성을 자동 검사하지 않아요. 직접 듣고 확인해 주세요.", "不会自动检查噪声或转写准确性。请自行试听并核对。", "ノイズや文章の正確さは自動検査しません。ご自身で聴いて確認してください。"],
     "referenceX.clipped": ["The selected source has full-scale peaks. Lowering volume cannot restore missing detail; a cleaner recording may work better.", "선택한 원본에 최대 음량에 닿는 부분이 있어요. 볼륨을 낮춰도 손실된 소리는 복원되지 않으므로 더 깨끗한 녹음을 권장해요.", "所选原始音频含满幅峰值。降低音量无法恢复丢失的细节，建议使用更清晰的录音。", "選択した元音声に最大振幅のピークがあります。音量を下げても失われた音は戻らないため、より明瞭な録音をおすすめします。"],
     "referenceX.quiet": ["The prepared recording is very quiet. Try optional volume adjustment or a clearer recording.", "다듬은 음성이 매우 작아요. 볼륨 조정을 켜거나 더 또렷한 녹음을 사용해 보세요.", "处理后的录音音量很低。可尝试音量调整或更清晰的录音。", "調整後の音声がとても小さいです。音量調整または、より明瞭な録音をお試しください。"],
     "referenceX.long": ["Keep less than 30 seconds. Drag a shorter region or change the start and end times.", "30초 미만으로 남겨 주세요. 더 짧은 구간을 드래그하거나 시작·종료 시간을 바꾸세요.", "请保留少于 30 秒。拖动选择较短区域，或修改起止时间。", "30秒未満にしてください。短い範囲をドラッグするか、開始・終了時刻を変更してください。"],

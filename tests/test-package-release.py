@@ -92,6 +92,12 @@ class ReleasePackaging(unittest.TestCase):
             old_archives = {row['name']: (output/row['name']).read_bytes() for row in original['assets'][1:]}
             def fake_archive(pack_id, entries, args, version):
                 self.assertEqual(pack_id, 'app')
+                self.assertEqual(
+                    {name for name in entries if name.startswith('skills/')},
+                    {'skills/wavegen-studio/SKILL.md', 'skills/wavegen-studio/scripts/speak.ps1'},
+                )
+                self.assertTrue({'Install-Agent-Skill.cmd', 'scripts/install-agent-skill.ps1',
+                                 'scripts/launch.ps1', 'scripts/auto-update.ps1'} <= entries.keys())
                 row = copy.deepcopy(original['assets'][0]);row['sha256'] = 'e'*64
                 package.write_json(output/'app-asset.json', row)
                 return row

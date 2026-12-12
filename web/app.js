@@ -108,7 +108,7 @@
     if (select.dataset.modelOptions !== html) { select.innerHTML = html; select.dataset.modelOptions = html; }
     select.value = id; select.disabled = !!disabled;
     const issue = modelIssue(id), loading = state.status.state === "loading_model" && state.status.active_model_id === id;
-    hint.textContent = issue || (loading ? t("models.loading", { model: modelName(id) }) : [t("models." + id + "Hint"), modelInfo(id)?.loaded ? "" : t("models.firstUse", { model: modelName(id) })].filter(Boolean).join(" "));
+    setText(hintId, issue || (loading ? t("models.loading", { model: modelName(id) }) : [t("models." + id + "Hint"), modelInfo(id)?.loaded ? "" : t("models.firstUse", { model: modelName(id) })].filter(Boolean).join(" ")));
     hint.classList.toggle("is-error", !!issue);
     select.setAttribute("aria-invalid", String(!!issue));
   }
@@ -280,7 +280,7 @@
     const controller = timeout ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeout) : null;
     try {
-      const response = await authenticatedFetch(path, { ...request, headers, signal: controller?.signal });
+      const response = await authenticatedFetch(path, { ...request, headers, signal: controller?.signal ?? request.signal });
       const body = await response.text();
       let payload;
       try { payload = body ? JSON.parse(body) : {}; } catch { payload = {}; }
@@ -331,20 +331,28 @@
     }
     renderSelection();
   }
+  function syncVoicePreview(player, voice) {
+    const url = safeAudioUrl(voice?.audio_url);
+    // Editing the audio preserves the profile ID and URL. Invalidate buffered
+    // playback as soon as a new profile revision reaches either preview.
+    const revision = String(voice?.updated_at || "");
+    if (player.dataset.voiceUrl !== url || player.dataset.revision !== revision) {
+      player.pause();
+      player.removeAttribute("src");
+      player.dataset.voiceUrl = url;
+      player.dataset.revision = revision;
+      player.load();
+    }
+    return !!url;
+  }
   function renderSelection() {
     const voice = selectedVoice();
     $("selected-voice-name").textContent = voice?.name || t("composer.chooseFromLibrary");
     $("selected-voice-edit").disabled = !voice || state.stopped;
     const player = $("audition-player");
-    const url = safeAudioUrl(voice?.audio_url);
-    if (player.dataset.voiceUrl !== url) {
-      player.pause();
-      player.removeAttribute("src");
-      player.dataset.voiceUrl = url;
-      player.load();
-      $("voice-audition").setAttribute("aria-pressed", "false");
-    }
-    $("voice-audition").disabled = !url || state.stopped;
+    $("voice-audition").disabled = !syncVoicePreview(player, voice) || state.stopped;
+    if (player.paused) $("voice-audition").setAttribute("aria-pressed", "false");
+    syncResultReference();
     const avatar = $("selected-voice").querySelector(".avatar");
     avatar.innerHTML = avatarContents(voice);
     avatar.dataset.color = voice ? avatarColor(voice.id) : "0";
@@ -358,7 +366,11 @@
     setText("enhance-output-status", enhancementStatusText());
     renderModelControl("generation-model", "generation-model-hint", state.modelId, busy || state.stopped);
     $("generate-button").classList.toggle("is-generating", busy);
-    $("generate-icon").innerHTML = busy ? '<span class="spinner" aria-hidden="true"></span>' : generateIcon;
+    const icon = $("generate-icon");
+    if (icon.dataset.busy !== String(busy)) {
+      icon.dataset.busy = String(busy);
+      icon.innerHTML = busy ? '<span class="spinner" aria-hidden="true"></span>' : generateIcon;
+    }
     let label = t("generate.action");
     if (busy) {
       label = t("generate.working");
@@ -371,7 +383,7 @@
     else if (state.status.state === "loading") label = t("generate.loading");
     else if (state.status.state === "error") label = t("generate.connection");
     else if (state.plan.state === "pending") label = t("generate.planning");
-    $("generate-label").textContent = label;
+    setText("generate-label", label);
     $("cancel-row").hidden = !(state.request && (state.generating || state.recovering));
     const cancelling = state.cancelPending || state.request?.cancelled || state.status.cancel_requested;
     const differentRequest = nativeBusy() && state.status.request_id && state.status.request_id !== state.request?.id;
@@ -404,7 +416,7 @@
       if (["loading_enhancement", "enhancing"].includes(state.status.state) || state.request?.kind === "enhancement") setText("generation-progress", enhancementStatusText());
     }
   }
-  async function refreshStatus() {
+  async function refreshStatus(initial = false) {
     if (state.statusPending || state.stopped || state.shuttingDown) return;
     state.statusPending = true;
     try {
@@ -417,7 +429,7 @@
       state.connected = true;
       const restarted = previousInstance && state.status.instance_id && previousInstance !== state.status.instance_id;
       if (restarted) state.renderedResultId = "";
-      if (!wasConnected || previous === "error" || restarted) {
+      if ((!wasConnected && !initial) || previous === "error" || restarted) {
         await Promise.allSettled([refreshVoices(), refreshTrash(), refreshHistory()]);
         schedulePlan(0);
       } else if (state.voicesError) await refreshVoices();
@@ -639,27 +651,153 @@
     const date = String(item.created_at || "").slice(0, 10).replace(/[^0-9-]/g, "");
     return `${name || "WaveGen"} - ${snippet || t("common.audio")}${date ? ` - ${date}` : ""}.wav`;
   }
+  // Only the current recording needs a waveform. The native service returns
+  // a bounded peak envelope, so long takes never require a second PCM download.
+  let pendingWaveform;
+  function releaseResultPlayer() {
+    pendingWaveform?.abort();
+    pendingWaveform = null;
+    for (const id of ["generated-player", "result-reference-player", "result-before-player", "result-after-player"]) {
+      $(id)?.pause();
+    }
+  }
+  function syncResultReference() {
+    const player = $("result-reference-player");
+    if (!player) return;
+    const active = state.history.find(item => String(item.id) === state.renderedResultId);
+    const reference = active?.voice_id && state.voices.find(voice => String(voice.id) === String(active.voice_id));
+    $("compare-reference").hidden = !syncVoicePreview(player, reference);
+    $("compare-reference").title = reference ? reference.name : "";
+  }
+  function pauseOtherAudio(player) {
+    document.querySelectorAll("audio").forEach(audio => {
+      if (audio !== player && !audio.paused) audio.pause();
+    });
+  }
+  function bindPlayback(button, player) {
+    button.addEventListener("click", async () => {
+      if (!player.paused && !player.ended) { player.pause(); return; }
+      if (player.dataset.voiceUrl && player.src !== player.dataset.voiceUrl) player.src = player.dataset.voiceUrl;
+      pauseOtherAudio(player);
+      try { await player.play(); }
+      catch (error) {
+        if (error.name !== "AbortError" && player.isConnected) showToast(t("studio.playError"), true);
+      }
+    });
+    for (const event of ["play", "pause", "ended", "emptied"]) {
+      player.addEventListener(event, () => button.setAttribute("aria-pressed", String(!player.paused && !player.ended)));
+    }
+  }
+  function waveformPath(peaks) {
+    // Combine adjacent bins at the strongest sample so brief peaks survive.
+    const bars = Math.min(128, peaks.length);
+    const step = 512 / bars;
+    let path = "";
+    for (let i = 0; i < bars; i++) {
+      const start = Math.floor(i * peaks.length / bars);
+      const end = Math.floor((i + 1) * peaks.length / bars);
+      let peak = 0;
+      for (let j = start; j < end; j++) peak = Math.max(peak, peaks[j]);
+      const height = Math.max(1, Math.round(37 * peak));
+      path += `M${Math.round((i + 0.5) * step)} ${40 - height}v${2 * height}`;
+    }
+    return path;
+  }
+  function playbackTime(seconds) {
+    return Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+  }
+  async function mountWaveform(active, player) {
+    const waveform = $("result-waveform"), seek = $("result-seek");
+    const controller = new AbortController();
+    pendingWaveform = controller;
+    try {
+      const { peaks } = await api("/api/waveform/outputs/" + encodeURIComponent(active.id), { signal: controller.signal });
+      if (controller.signal.aborted || waveform !== $("result-waveform")) return;
+      if (!Array.isArray(peaks) || !peaks.length || !peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return;
+      $("result-peaks").setAttribute("d", waveformPath(peaks));
+      let pendingSeek = null;
+      function syncPosition() {
+        const duration = player.duration || Number(active.duration_seconds);
+        if (!(duration > 0) || !Number.isFinite(duration)) return;
+        const seconds = Math.min(duration, pendingSeek ?? (player.currentTime || 0));
+        seek.max = String(duration);
+        seek.value = String(seconds);
+        const position = playbackTime(seconds) + " / " + playbackTime(duration);
+        setText("result-position", position);
+        seek.setAttribute("aria-valuetext", position);
+        $("result-progress").setAttribute("width", String(512 * seconds / duration));
+        waveform.hidden = false;
+      }
+      for (const event of ["durationchange", "timeupdate", "seeked", "ended"]) {
+        player.addEventListener(event, syncPosition);
+      }
+      player.addEventListener("loadedmetadata", () => {
+        if (pendingSeek !== null) {
+          player.currentTime = Math.min(pendingSeek, player.duration);
+          pendingSeek = null;
+        }
+        syncPosition();
+      });
+      seek.addEventListener("input", () => {
+        // Peaks can arrive before WAV metadata. Keep the last drag position
+        // until the media element can seek, without triggering playback.
+        if (player.readyState === 0) pendingSeek = Number(seek.value);
+        else {
+          pendingSeek = null;
+          player.currentTime = Number(seek.value);
+        }
+        syncPosition();
+      });
+      seek.addEventListener("keydown", event => {
+        if (event.key === " ") {
+          event.preventDefault();
+          if (!event.repeat) $("compare-generated").click();
+        }
+      });
+      syncPosition();
+    } catch {
+      // The native audio transport still works if a peak preview is unavailable.
+    } finally {
+      if (pendingWaveform === controller) pendingWaveform = null;
+    }
+  }
   function renderResults() {
     renderHistory();
     refreshOutputStatus();
     const active = state.history.find((item) => String(item.id) === state.activeResultId);
     if (!active) {
+      releaseResultPlayer();
       $("result-player").innerHTML = `<div class="result-empty"><div class="empty-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><p>${escapeHtml(t("studio.outputEmpty"))}</p></div>`;
       state.renderedResultId = "";
       return;
     }
     if (state.renderedResultId === String(active.id) && $("generated-player")) { refreshResultLabels(active); return; }
+    releaseResultPlayer();
     state.renderedResultId = String(active.id);
     const audioUrl = safeAudioUrl(active.audio_url);
     $("result-player").innerHTML = `<div class="audio-result">
       <div class="result-meta"><span class="result-voice-label">${icons.voice}<span id="result-voice-name">${escapeHtml(active.voice_name || t("common.savedVoice"))}</span></span><time class="result-time" id="result-date"></time></div>
+      <div class="take-comparison" id="take-comparison" role="group">
+        <button type="button" id="compare-generated" aria-pressed="false">${icons.play}<span id="generated-take-label"></span></button>
+        <button type="button" id="compare-reference" aria-pressed="false" hidden>${icons.play}<span id="reference-take-label"></span></button>
+        <audio id="result-reference-player" preload="none" hidden></audio>
+      </div>
+      <div id="result-waveform" class="result-waveform" hidden>
+        <svg viewBox="0 0 512 80" preserveAspectRatio="none" role="presentation" aria-hidden="true">
+          <defs><clipPath id="wave-progress"><rect id="result-progress" x="0" y="0" width="0" height="80"/></clipPath></defs>
+          <path id="result-peaks" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+          <use href="#result-peaks" clip-path="url(#wave-progress)" class="played-peaks"/>
+        </svg>
+        <input type="range" id="result-seek" value="0" min="0" step="0.1">
+        <span id="result-position" aria-hidden="true"></span>
+      </div>
       <div class="result-controls"><audio id="generated-player" controls preload="metadata" src="${escapeHtml(audioUrl)}"></audio><a id="result-download" class="download-button" href="${escapeHtml(audioUrl)}" download="${escapeHtml(downloadName(active))}">${icons.download}</a></div>
       <div class="result-bottom"><span id="result-duration"></span><span id="result-timing"></span></div>
       <p id="result-transcript-notice" class="result-transcript-notice" hidden></p>
       <div class="result-actions"><div class="result-action-buttons"><button class="button button-outline" id="speech-edit-result" type="button"></button><button class="button button-outline" id="reuse-result" type="button"></button><button class="button button-outline" id="enhance-result" type="button"></button></div></div>
       <p class="result-enhancement-note enhancement-status" id="result-enhancement-status"></p>
       <details class="result-details" id="result-details"><summary id="result-details-label"></summary><p class="result-text">${escapeHtml(active.text)}</p><p class="result-settings" id="result-settings"></p><p id="result-reuse-hint" class="result-reuse-hint"></p></details>
-      <details class="result-comparison" id="result-enhancement-comparison" hidden><summary id="result-comparison-label"></summary><div class="enhancement-comparison"><label><span id="result-before-label"></span><audio id="result-before-player" aria-labelledby="result-before-label" controls preload="metadata"></audio></label><label><span id="result-after-label"></span><audio id="result-after-player" aria-labelledby="result-after-label" controls preload="metadata"></audio></label><p id="result-comparison-hint"></p></div></details>
+      <details class="result-comparison" id="result-enhancement-comparison" hidden><summary id="result-comparison-label"></summary><div class="enhancement-comparison"><label><span id="result-before-label"></span><audio id="result-before-player" aria-labelledby="result-before-label" controls preload="none"></audio></label><label><span id="result-after-label"></span><audio id="result-after-player" aria-labelledby="result-after-label" controls preload="none"></audio></label><p id="result-comparison-hint"></p></div></details>
       ${active.warning ? '<p id="result-save-warning" class="inline-error"></p>' : ""}</div>`;
     const originalUrl = safeAudioUrl(active.original_audio_url || state.history.find(item => String(item.id) === String(active.source_id))?.audio_url);
     if (active.enhanced && originalUrl) {
@@ -670,8 +808,16 @@
     refreshResultLabels(active);
     $("enhance-result").addEventListener("click", () => enhanceExistingResult(active));
     $("reuse-result").addEventListener("click", () => reuseResult(active));
-    $("speech-edit-result").addEventListener("click", () => { if (!isBusy() && !state.stopped) window.StudioSpeechEdit?.open(active); });
+    $("speech-edit-result").addEventListener("click", () => {
+      if (isBusy() || state.stopped) return;
+      pauseOtherAudio();
+      window.StudioSpeechEdit?.open(active);
+    });
     const comparison = $("result-enhancement-comparison"), mainPlayer = $("generated-player"), beforePlayer = $("result-before-player"), afterPlayer = $("result-after-player");
+    bindPlayback($("compare-generated"), mainPlayer);
+    bindPlayback($("compare-reference"), $("result-reference-player"));
+    syncResultReference();
+    mountWaveform(active, mainPlayer);
     comparison.addEventListener("toggle", () => {
       if (comparison.isConnected === false) return;
       if (comparison.open) mainPlayer.pause();
@@ -690,6 +836,10 @@
     const count = Number(active.segments_count ?? active.segment_count ?? active.segments?.length ?? 1);
     const seconds = Number(active.generation_seconds ?? active.synthesis_seconds);
     setText("result-voice-name", active.voice_name || t("common.savedVoice"));
+    setText("reference-take-label", t("studio.reference"));
+    setText("generated-take-label", t("studio.generated"));
+    $("take-comparison").setAttribute("aria-label", t("studio.playback"));
+    $("result-seek").setAttribute("aria-label", t("studio.seek"));
     setText("result-date", formatDate(active.created_at));
     setText("result-duration", [formatDuration(active.duration_seconds), count > 1 ? t("result.joined", { count }) : ""].filter(Boolean).join(" · "));
     setText("result-timing", Number.isFinite(seconds) ? t("result.generatedIn", { seconds: seconds.toFixed(2) }) : "");
@@ -765,6 +915,7 @@
     showToast(notice, false, { label: t("common.undo"), run: () => { if (isBusy() || state.stopped) return showToast(t("generate.otherBusy"), true); applyDraft(previous); showToast(t("result.undoDraft")); } });
   }
   function renderWorkingResult() {
+    releaseResultPlayer();
     state.renderedResultId = "";
     refreshOutputStatus();
     if ($("generation-progress")) { setText("generation-working-title", t("generate.workingTitle")); return; }
@@ -851,7 +1002,8 @@
   function scheduleStatusPoll(delay) {
     clearTimeout(state.pollTimer);
     if (state.stopped) return;
-    state.pollTimer = setTimeout(async () => { await refreshStatus(); scheduleStatusPoll(); }, delay ?? (isBusy() ? 250 : 2500));
+    const interval = document.hidden ? (isBusy() ? 1500 : 15000) : (isBusy() ? 250 : 2500);
+    state.pollTimer = setTimeout(async () => { await refreshStatus(); scheduleStatusPoll(); }, delay ?? interval);
   }
 
   async function keepRawResult(item) {
@@ -1074,6 +1226,7 @@
   function openVoiceEditor(voice = null) {
     if (state.stopped || state.saving) return;
     if (state.modal && state.enhancementJob?.draft === state.modal) return;
+    pauseOtherAudio();
     if (state.modal) { releasePreview(state.modal); releaseAvatarPreview(state.modal); }
     invalidateReferenceEnhancement(state.modal);
     window.StudioReferenceEditor?.clear();
@@ -1633,7 +1786,7 @@
     $("recordings-view").hidden = !recordings;
     $("nav-create").setAttribute("aria-pressed", String(!recordings));
     $("nav-recordings").setAttribute("aria-pressed", String(recordings));
-    if (recordings) document.querySelectorAll("audio").forEach(player => player.pause());
+    if (recordings) pauseOtherAudio();
   }
 
   $("nav-create").addEventListener("click", () => {
@@ -1661,6 +1814,7 @@
     const source = audition.dataset.voiceUrl;
     if (!source) return;
     if (audition.src !== source) audition.src = source;
+    pauseOtherAudio(audition);
     try { await audition.play(); } catch (error) {
       if (error.name !== "AbortError" && audition.dataset.voiceUrl === source) showToast(t("studio.previewError"));
     }
@@ -1697,6 +1851,7 @@
   window.addEventListener("studio-locale-change", refreshLocale);
   $("voice-add").addEventListener("click", () => openVoiceEditor());
   $("voice-add-icon").addEventListener("click", () => openVoiceEditor());
+  $("clone-voice").addEventListener("click", () => openVoiceEditor());
   $("selected-voice-edit").addEventListener("click", () => { if (selectedVoice()) openVoiceEditor(selectedVoice()); });
   $("voice-search").addEventListener("input", renderVoices);
   $("voice-list").addEventListener("click", (event) => {
@@ -1729,7 +1884,10 @@
   $("enhance-output").checked = initialDraft.enhance_output;
   $("generation-text").addEventListener("input", onDraftChanged);
   $("generation-text").addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !$("generate-button").disabled) { event.preventDefault(); generate(); }
+    if (!(event.ctrlKey || event.metaKey) || event.key !== "Enter" || event.isComposing) return;
+    if ($("create-view").hidden || state.modal || $("generation-text").getClientRects?.().length === 0) return;
+    event.preventDefault();
+    if (!event.repeat && !$("generate-button").disabled) generate();
   });
   $("speed").addEventListener("input", onDraftChanged);
   $("seed").addEventListener("input", onSeedChanged);
@@ -1757,11 +1915,17 @@
     state.activeResultId = button.dataset.resultId;
     renderResults();
     $("current-output").focus();
-    $("generated-player")?.play().catch(() => {});
+    const player = $("generated-player");
+    if (!player) return;
+    pauseOtherAudio(player);
+    player.play().catch(error => {
+      if (error.name !== "AbortError" && player.isConnected) showToast(t("studio.playError"), true);
+    });
   });
   document.addEventListener("play", (event) => {
-    if (!(event.target instanceof HTMLMediaElement)) return;
-    document.querySelectorAll("audio").forEach((audio) => { if (audio !== event.target) audio.pause(); });
+    // A delayed play event from a previously paused take must not interrupt
+    // the newer source after a quick A/B switch.
+    if (event.target instanceof HTMLMediaElement && !event.target.paused) pauseOtherAudio(event.target);
   }, true);
   document.addEventListener("error", (event) => { if (event.target?.matches?.("img[data-voice-avatar]")) event.target.remove(); }, true);
   $("voice-dialog-close").addEventListener("click", closeVoiceEditor);
@@ -1822,6 +1986,15 @@
   });
   window.StudioReferenceEditor?.init({ t, encodePcmWav,
     onPreviewStart: () => $("reference-player").pause(),
+    canPreview: () => !state.modal?.audioError && !!(state.modal?.file || state.modal?.voice?.audio_url),
+    onPlayPrepared: async () => {
+      const player = $("reference-player");
+      if (!player.paused) { player.pause(); return; }
+      try { await player.play(); }
+      catch (error) {
+        if (error.name !== "AbortError") showToast(t("studio.previewError"));
+      }
+    },
     onInvalid: (message) => {
       if (!state.modal) return;
       state.modal.referenceRangeInvalid = true; state.modal.audioError = message;
@@ -1853,5 +2026,6 @@
   refreshLocale();
   onDraftChanged();
   if (state.recovering) renderWorkingResult();
-  Promise.allSettled([refreshStatus(), refreshVoices(), refreshHistory(), refreshTrash()]).then(() => scheduleStatusPoll());
+  document.addEventListener("visibilitychange", () => scheduleStatusPoll(document.hidden ? undefined : 0));
+  Promise.allSettled([refreshStatus(true), refreshVoices(), refreshHistory(), refreshTrash()]).then(() => scheduleStatusPoll());
 })();

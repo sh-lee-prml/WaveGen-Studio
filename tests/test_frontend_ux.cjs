@@ -99,8 +99,10 @@ let editBridge = null;
 let editedOpened = null;
 const response = (body, code = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: code });
 
+const requestCounts = new Map();
 async function mockFetch(input, options = {}) {
   const route = new URL(input, 'http://localhost:7887').pathname;
+  requestCounts.set(route, (requestCounts.get(route) || 0) + 1);
   if ((route === '/api/voices' && options.method === 'POST') || (route === '/api/voices/' + voice.id && options.method === 'PUT')) {
     voiceWrites.push(options.body);
     if (failVoiceSave) { failVoiceSave = false; return response({ error: 'Temporary write failure' }, 500); }
@@ -191,6 +193,14 @@ const passed = name => checks.push({ name, passed: true });
 async function main() {
   await flush();
   const t = sandbox.__test;
+  for (const route of ['/api/status', '/api/history', '/api/voices', '/api/trash']) assert.equal(requestCounts.get(route), 1, route);
+  document.hidden = true;
+  documentListeners.get('visibilitychange')();
+  assert.equal(timers.get(t.state.pollTimer).delay, 15000);
+  document.hidden = false;
+  documentListeners.get('visibilitychange')();
+  assert.equal(timers.get(t.state.pollTimer).delay, 0);
+  passed('Startup loads each library once and returning to the tab immediately resumes status checks');
   assert.equal(t.currentDraft().text, 'Legacy English draft.');
   assert.equal(JSON.parse(storage.get('wavegen.draft.v1')).version, 1);
   passed('Legacy draft migration');

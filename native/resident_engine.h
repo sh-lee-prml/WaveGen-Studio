@@ -68,6 +68,8 @@ struct ReferenceInfo {
 // no padding buckets, graph re-export, session recreation or model reload occur.
 class ResidentEngine {
     Config config_;
+    PromptFeatures last_prompt_;
+    Vocabulary vocabulary_;
     Ort::Env environment_{ORT_LOGGING_LEVEL_WARNING,"wavegen_resident"};
     Ort::SessionOptions session_options_;
     std::unique_ptr<GpuContext> gpu_;
@@ -162,7 +164,10 @@ public:
         s.model_evaluations=model_evaluations_.load();s.ort_runs=ort_runs_.load();s.step_index=step_index_.load();s.step_count=step_count_.load();return s;
     }
     static ReferenceInfo validate_reference(const fs::path& path){
-        auto samples=read_wav(path);double square_sum=0;for(float x:samples)square_sum+=double(x)*x;
+        return inspect_reference(read_wav(path));
+    }
+    static ReferenceInfo inspect_reference(const std::vector<float>& samples){
+        double square_sum=0;for(float x:samples)square_sum+=double(x)*x;
         ReferenceInfo info;info.samples=samples.size();info.duration_seconds=double(samples.size())/SAMPLE_RATE;info.rms=std::sqrt(square_sum/samples.size());
         require(info.rms>1e-8,"Reference audio is silent");
         require(info.duration_seconds<30,"Reference audio must leave room for generation within 30 seconds");return info;
@@ -203,6 +208,9 @@ public:
     // Reads only the WAV; no model, vocabulary, CUDA context or ORT session is
     // required. The server can offer this while the model is still loading.
     static Plan plan(const fs::path& reference_wav,const std::string& ref_text,const std::string& text,double speed,bool split_long_text=true,double duration_seconds=0){
+        return plan_reference(validate_reference(reference_wav),ref_text,text,speed,split_long_text,duration_seconds);
+    }
+    static Plan plan_reference(const ReferenceInfo& reference,const std::string& ref_text,const std::string& text,double speed,bool split_long_text,double duration_seconds){
         require(!ref_text.empty()&&ref_text.find_first_not_of(" \t\r\n")!=std::string::npos,"Reference transcript is empty");
         require(!text.empty()&&text.find_first_not_of(" \t\r\n")!=std::string::npos,"Generation text is empty");
         require(text.size()<=5000,"Generation text exceeds 5000 UTF-8 bytes");
@@ -210,7 +218,6 @@ public:
         if(duration_seconds>0)speed=1;
         require(std::isfinite(speed)&&speed>=0.25&&speed<=4.0,"Speed must be between 0.25 and 4");
         normalize_english(ref_text);normalize_english(text);
-        const auto reference=validate_reference(reference_wav);
         const std::string prefix=reference_text_prefix(ref_text);
         const size_t requested_samples=duration_seconds>0?size_t(std::llround(duration_seconds*SAMPLE_RATE)):0;
         // Fixed mode asks the model for its output sample budget directly. The
@@ -257,18 +264,26 @@ public:
         options.output=output_wav;options.metrics=fs::path(output_wav.wstring()+L".metrics.json");
         options.seed=seed;options.speed=speed;options.cuda_graph=false;options.gpu_euler=true;
         validate_output_paths(options);
-        const auto planned=plan(reference_wav,ref_text,text,speed,split_long_text,duration_seconds);
+        const auto frontend_start=Clock::now();
+        auto audio=read_wav(reference_wav);
+        const auto planned=plan_reference(inspect_reference(audio),ref_text,text,speed,split_long_text,duration_seconds);
+        check_cancelled();
+        if(vocabulary_.empty())vocabulary_=load_vocabulary(options.assets/"vocab.txt");
+        if(last_prompt_.source!=audio)last_prompt_=prepare_prompt(options,std::move(audio));
+        const double prompt_seconds=elapsed(frontend_start);
         const auto& segments=planned.segments;
         step_count_=segments.size()*steps;
         check_cancelled();
         activate_context();
         Result result;result.model_id=config_.model_id;result.steps=steps;result.cfg_strength=vspec?1.25:0;std::vector<float> combined;
+        result.frontend_seconds=prompt_seconds;
+        combined.reserve(planned.samples);
         if(progress){progress(0,segments.size(),segments.front().text);check_cancelled();}
         for(size_t chunk_index=0;chunk_index<segments.size();++chunk_index){
             check_cancelled();
             options.text=segments[chunk_index].text;options.seed=seed+chunk_index;
             options.generated_samples=duration_seconds>0?segments[chunk_index].samples:0;
-            auto prepared=prepare(options); // Exact per-segment prediction validates <=1500 frames.
+            auto prepared=prepare_segment(options,last_prompt_,vocabulary_);
             require(prepared.frames==segments[chunk_index].frames&&prepared.prompt/FRAME==planned.prompt_frames&&double(prepared.predicted-prepared.prompt)/SAMPLE_RATE==segments[chunk_index].duration_seconds,"Reference audio changed after planning; retry generation");
             check_cancelled();
             auto synthesis_start=Clock::now();
@@ -290,10 +305,12 @@ public:
             // generate has copied back and synchronized its CUDA work. Cancellation
             // here leaves the session and reusable buffers ready for another job.
             check_cancelled();
-            for(float& sample:full)sample/=9.0f;
             std::vector<float> waveform(full.begin()+prepared.prompt,full.begin()+prepared.predicted);
-            if(prepared.rms<0.1f)for(float& sample:waveform)sample=sample*prepared.rms/0.1f;
-            for(float sample:waveform)require(std::isfinite(sample),"Resident inference generated NaN/Inf");
+            for(float& sample:waveform){
+                sample/=9.0f;
+                if(prepared.rms<0.1f)sample=sample*prepared.rms/0.1f;
+                require(std::isfinite(sample),"Resident inference generated NaN/Inf");
+            }
             double generation_seconds=elapsed(synthesis_start);
             result.segments.push_back({segments[chunk_index].text,prepared.frames,double(waveform.size())/SAMPLE_RATE,generation_seconds,waveform.size()});
             result.frontend_seconds+=prepared.seconds;result.synthesis_seconds+=generation_seconds;

@@ -4,7 +4,16 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Get-FileDigest([string]$Path) {
-    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    # A .cmd started from PowerShell 7 can pass an incompatible module path
+    # into Windows PowerShell 5.1. Stream the file without a cmdlet dependency.
+    $stream = [IO.File]::OpenRead((Get-Item -Force -LiteralPath $Path).FullName)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+    } finally {
+        $stream.Dispose()
+    }
 }
 
 function Get-SafeChild([string]$Root,[string]$Relative,[switch]$ProtectUserData) {
@@ -27,20 +36,35 @@ function Get-SafeChild([string]$Root,[string]$Relative,[switch]$ProtectUserData)
     return $target
 }
 
-function Get-VerifiedDownload([string]$Uri,[string]$Destination,[string]$Sha256) {
+function Open-StudioLock([string]$Directory,[string]$Name) {
+    $path = Get-SafeChild $Directory "downloads/$Name.lock"
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+    try {
+        return [IO.File]::Open($path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    } catch [IO.IOException] {
+        throw 'Another Studio launcher or update is in progress. Try again when it finishes.'
+    }
+}
+
+function Get-VerifiedDownload([string]$Uri,[string]$Destination,[string]$Sha256,[int]$TimeoutSec=0,[switch]$Fresh) {
     if ($Sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Missing or invalid package checksum.' }
     if ((Test-Path -LiteralPath $Destination) -and (Get-FileDigest $Destination) -eq $Sha256.ToLowerInvariant()) { return }
     $address = [Uri]$Uri
     if ($address.Scheme -ne 'https') { throw 'Downloads require HTTPS.' }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Destination) | Out-Null
     $partial = $Destination+'.partial'
+    if ($Fresh) {
+        $partial = Get-SafeChild (Split-Path -Parent $Destination) ((Split-Path -Leaf $Destination)+'.partial')
+        if (Test-Path -LiteralPath $partial -PathType Leaf) { Remove-Item -LiteralPath $partial -Force }
+    }
     $curl = Join-Path $env:SystemRoot 'System32/curl.exe'
     Write-Host "Downloading $($address.AbsolutePath.Split('/')[-1])"
     if (Test-Path -LiteralPath $curl) {
-        & $curl --fail --location --retry 3 --continue-at - --output $partial $Uri
+        $limits = if ($TimeoutSec) { @('--max-time', $TimeoutSec, '--retry', '0') } else { @('--retry', '3') }
+        & $curl --fail --location --proto '=https' @limits --continue-at - --output $partial $Uri
         if ($LASTEXITCODE -ne 0) { throw 'Download failed. Re-run to resume the .partial download.' }
     } else {
-        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $partial
+        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $partial -TimeoutSec $TimeoutSec
     }
     if ((Get-FileDigest $partial) -ne $Sha256.ToLowerInvariant()) { throw "SHA256 mismatch: $partial. Do not run this file. Remove that partial file before retrying." }
     Move-Item -LiteralPath $partial -Destination $Destination -Force
