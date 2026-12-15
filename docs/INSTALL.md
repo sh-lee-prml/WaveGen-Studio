@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Windows x64 and an NVIDIA GPU with a compatible driver. We tested 0.3 and 0.2 on an RTX 5090 (32 GB) and 0.1 on an RTX 5080 (16 GB). The minimum VRAM requirement is still unknown.
+- Windows x64 and an NVIDIA GPU with a compatible driver. We tested 0.5 on an RTX 5090 (32 GB) and 0.1 on an RTX 5080 (16 GB). The minimum VRAM requirement is still unknown.
 - A modern browser for the local interface and Windows PowerShell for the installer.
 - The [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vc14/vc_redist.x64.exe). Install it from Microsoft if it is missing; see [Microsoft's download guidance](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 - Several GB of free space for the application, CUDA/cuDNN runtime, and model packs, plus space for download caches, backups, and your recordings.
@@ -15,7 +15,7 @@ WaveGen checkpoints are **CC BY-NC 4.0 (non-commercial)**. Read the [license map
 
 ## First installation
 
-1. **[Download the Windows app ZIP](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.4.0-beta.1/WaveGen-Studio-0.4.0-beta.1-app-windows-x64.zip)**, or find the app ZIP on this project's [Releases page](https://github.com/sh-lee-prml/WaveGen-Studio/releases). Extract it to a writable folder such as `C:\Apps\WaveGen Studio`. GitHub's **Source code** archives are for developers and are not needed to run the app.
+1. **[Download the Windows app ZIP](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.5.0-beta.1/WaveGen-Studio-0.5.0-beta.1-app-windows-x64.zip)**, or find the app ZIP on this project's [Releases page](https://github.com/sh-lee-prml/WaveGen-Studio/releases). Extract it to a writable folder such as `C:\Apps\WaveGen Studio`. GitHub's **Source code** archives are for developers and are not needed to run the app.
 2. Install the Microsoft runtime prerequisite above if it is missing, and ensure your NVIDIA driver is installed.
 3. Double-click **Install-WaveGen-Studio.cmd**. The installer gets the latest published release, including betas, and verifies the runtime and model downloads. A new installation includes Flash, V-Spec, RE-USE and local transcription.
 4. Double-click **Launch-WaveGen-Studio.cmd**. A local browser page opens. Choose a starter voice, enter a short English or Mandarin sentence, and generate.
@@ -28,7 +28,7 @@ GitHub Releases hosts the app and runtime. For Flash, V-Spec and RE-USE, the ins
 
 The installer downloads the [Cohere Transcribe 2 Nano Q4 files](https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/tree/772ddbc4c50b683b944afd58dc48e1bbc9040797) from a fixed revision and checks each file against its SHA-256 digest. Transcription runs on your CPU. No API key is required and Studio keeps your recordings on this PC.
 
-To skip the download, run `.\Install-WaveGen-Studio.cmd -SkipTranscription` in PowerShell. If you skipped this step, upgraded from 0.3 or had a download error, choose **Quit app** and run **Install-Transcription.cmd** once. You can always enter Reference Text by hand.
+To skip the download, run `.\Install-WaveGen-Studio.cmd -SkipTranscription` in PowerShell. To add it later, open **Models** and install local transcription. You can also choose **Quit app** and run **Install-Transcription.cmd**. You can always enter Reference Text by hand.
 
 Choose a short installation path. The installer limits the resolved folder path to **128 characters** to leave room for Windows filenames; `C:\Apps\WaveGen Studio` is a suitable example.
 
@@ -42,7 +42,9 @@ For a small installation with Flash only, open PowerShell in the extracted folde
 .\Install-WaveGen-Studio.cmd -Models flash -SkipTranscription
 ```
 
-Advanced PowerShell installation can specify a destination directly:
+In a standard installation, open **Models** when Studio is idle to add V-Spec, RE-USE or local transcription later. Flash stays installed. Cancel a download before the final application step. Files are checked before activation. If Studio finds unknown or modified files in a model folder, it stops and leaves them in place. Keep a copy of any custom files before repairing the pack.
+
+To choose the installation folder from PowerShell, use the following command.
 
 ```powershell
 & .\scripts\install.ps1 -InstallDirectory 'C:\Apps\WaveGen Studio' -Models flash -SkipTranscription
@@ -63,7 +65,7 @@ Microsoft's own installer may request system permissions. Studio does not bundle
 Use the exact tag shown on the release page to avoid selecting a newer release:
 
 ```powershell
-& .\scripts\install.ps1 -ReleaseTag 'v0.4.0-beta.1'
+& .\scripts\install.ps1 -ReleaseTag 'v0.5.0-beta.1'
 ```
 
 `manifest.json` lists the assets and their SHA-256 hashes. The installer checks downloaded bytes against that manifest. A checksum is an integrity check, not a digital signature or independent guarantee of the publisher's identity; obtain scripts and the manifest from the official repository/release.

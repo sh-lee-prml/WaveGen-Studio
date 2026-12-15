@@ -21,6 +21,6 @@ For example, with `$skillDir` set to the folder containing this file, run
 & (Join-Path $skillDir 'scripts/speak.ps1') -TextFile .\script.txt -Voice Cairn -Model vspec -Speed 1.05 -Seed 23 -OutputFile .\narration.wav
 ```
 
-Use `-TranscribeFile` only to read an authorized reference clip as a draft transcript (mono 24 kHz PCM16 WAV, 0.5 to under 30 seconds). It does not create a profile. Check names and homophones. Mandarin and transcription require Studio 0.4 or later. If the local ASR pack is missing, run `Install-Transcription.cmd` from the Studio folder once.
+Use `-TranscribeFile` only to read an authorized reference clip as a draft transcript (mono 24 kHz PCM16 WAV, 0.5 to under 30 seconds). It does not create a profile. Check names and homophones. Mandarin and transcription require Studio 0.4 or later. If the local ASR pack is missing, install it under **Models** in Studio 0.5. You can also quit Studio and run `Install-Transcription.cmd` from the Studio folder.
 
 The bundled installer records the local Studio directory so the helper can start the app without opening a browser. For a standalone skill installation, use an already running Studio on port 8765, pass the port shown in Studio's local URL with `-Port`, or supply the installed folder with `-StudioDirectory`. The host needs a local Windows x64 Studio installation with a compatible NVIDIA GPU. The WaveGen weights are licensed CC BY-NC 4.0.

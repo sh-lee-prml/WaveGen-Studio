@@ -89,7 +89,7 @@ $session.Headers['X-WaveGen-Client']='studio'
 $options=@{WebSession=$session;MaximumRedirection=0;UseBasicParsing=$true}
 $null=Invoke-WebRequest @options -Uri "$base/" -TimeoutSec 10
 if ($PSCmdlet.ParameterSetName -eq 'Transcribe') {
-    if (!$status.transcription_available) { throw 'Install Studio 0.4 or later and run Install-Transcription.cmd once.' }
+    if (!$status.transcription_available) { throw 'Enable local transcription in Studio 0.5 under Models, or quit Studio and run Install-Transcription.cmd.' }
     # Build the multipart body as bytes to preserve WAV data in Windows PowerShell 5.1.
     $boundary='studio'+[guid]::NewGuid().ToString('N')
     $header="--$boundary`r`nContent-Disposition: form-data; name=`"audio`"; filename=`"reference.wav`"`r`nContent-Type: audio/wav`r`n`r`n"

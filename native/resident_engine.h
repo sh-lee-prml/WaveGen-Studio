@@ -11,6 +11,7 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <list>
 
 namespace wavegen_resident {
 
@@ -47,7 +48,9 @@ public:
 };
 using ProgressCallback=std::function<void(size_t completed,size_t total,const std::string& chunk_text)>;
 using StepProgressCallback=std::function<void(size_t completed,size_t total)>;
+struct Audition {std::vector<float> reference,samples;};
 struct Result {
+    bool prompt_cache_hit=false;
     fs::path output_path;
     double duration_seconds=0,synthesis_seconds=0,frontend_seconds=0,request_seconds=0,model_load_seconds=0;
     uint64_t load_count=0,request_index=0,binding_rebuild_count=0;
@@ -68,7 +71,23 @@ struct ReferenceInfo {
 // no padding buckets, graph re-export, session recreation or model reload occur.
 class ResidentEngine {
     Config config_;
-    PromptFeatures last_prompt_;
+    // Compare the PCM, not a voice name. Replacing or editing a recording
+    // invalidates its features even when its profile ID is unchanged.
+    std::list<PromptFeatures> prompts_;
+    const PromptFeatures& prompt_for(const Options& opt,std::vector<float> pcm,bool& hit) {
+        const auto found=std::find_if(prompts_.begin(),prompts_.end(),[&](const auto& v){return v.source==pcm;});
+        hit=found!=prompts_.end();
+        if(hit)prompts_.splice(prompts_.begin(),prompts_,found);
+        else {
+            prompts_.push_front(prepare_prompt(opt,std::move(pcm)));
+            size_t bytes=0,count=0;
+            for(auto it=prompts_.begin();it!=prompts_.end();++it) {
+                bytes+=sizeof(float)*(it->source.capacity()+it->scaled.capacity()+it->mel.capacity());
+                if(++count>4||(count>1&&bytes>16*1024*1024)){prompts_.erase(it,prompts_.end());break;}
+            }
+        }
+        return prompts_.front();
+    }
     Vocabulary vocabulary_;
     Ort::Env environment_{ORT_LOGGING_LEVEL_WARNING,"wavegen_resident"};
     Ort::SessionOptions session_options_;
@@ -254,7 +273,8 @@ public:
         require(!requested_samples||total_samples==requested_samples,"Fixed duration allocation failed");
         result.samples=total_samples;result.duration_seconds=double(total_samples)/SAMPLE_RATE;return result;
     }
-    Result synthesize(const fs::path& reference_wav,const std::string& ref_text,const std::string& text,uint64_t seed,double speed,const fs::path& output_wav,ProgressCallback progress={},bool split_long_text=true,std::function<bool()> cancelled={},double duration_seconds=0,StepProgressCallback step_progress={}){
+    Result synthesize(const fs::path& reference_wav,const std::string& ref_text,const std::string& text,uint64_t seed,double speed,const fs::path& output_wav,ProgressCallback progress={},bool split_long_text=true,std::function<bool()> cancelled={},double duration_seconds=0,StepProgressCallback step_progress={},
+                      std::function<void(const float*,size_t)> preview={},Audition* audition=nullptr){
         std::lock_guard<std::mutex> lock(generation_mutex_);
         struct ResetBusy {std::atomic<bool>& flag;~ResetBusy(){flag=false;}} reset{busy_};busy_=true;
         auto start=Clock::now();generation_thread_=GetCurrentThreadId();
@@ -262,32 +282,35 @@ public:
         const bool vspec=config_.model_id=="vspec";const size_t steps=vspec?50:4;
         const auto check_cancelled=[&](){if(cancelled&&cancelled())throw Cancelled();};
         check_cancelled();
-        require(!output_wav.empty(),"Output WAV path is empty");
+        require(audition||!output_wav.empty(),"Output WAV path is empty");
         Options options;options.model=config_.model_path;options.assets=config_.assets_directory;
         options.cuda_dir=config_.cuda_dll_directory;options.reference=reference_wav;options.ref_text=ref_text;options.text=text;
         options.output=output_wav;options.metrics=fs::path(output_wav.wstring()+L".metrics.json");
         options.seed=seed;options.speed=speed;options.cuda_graph=false;options.gpu_euler=true;
-        validate_output_paths(options);
+        if(!audition)validate_output_paths(options);
         const auto frontend_start=Clock::now();
-        auto audio=read_wav(reference_wav);
+        auto audio=audition?std::move(audition->reference):read_wav(reference_wav);
         const auto planned=plan_reference(inspect_reference(audio),ref_text,text,speed,split_long_text,duration_seconds);
         check_cancelled();
         if(vocabulary_.empty())vocabulary_=load_vocabulary(options.assets/"vocab.txt");
-        if(last_prompt_.source!=audio)last_prompt_=prepare_prompt(options,std::move(audio));
+        bool cache_hit=false;
+        PromptFeatures temporary;
+        if(audition)temporary=prepare_prompt(options,std::move(audio));
+        const auto& prompt=audition?temporary:prompt_for(options,std::move(audio),cache_hit);
         const double prompt_seconds=elapsed(frontend_start);
         const auto& segments=planned.segments;
         step_count_=segments.size()*steps;
         check_cancelled();
         activate_context();
         Result result;result.model_id=config_.model_id;result.steps=steps;result.cfg_strength=vspec?1.25:0;std::vector<float> combined;
-        result.frontend_seconds=prompt_seconds;
+        result.frontend_seconds=prompt_seconds;result.prompt_cache_hit=cache_hit;
         combined.reserve(planned.samples);
         if(progress){progress(0,segments.size(),segments.front().text);check_cancelled();}
         for(size_t chunk_index=0;chunk_index<segments.size();++chunk_index){
             check_cancelled();
             options.text=segments[chunk_index].text;options.seed=seed+chunk_index;
             options.generated_samples=duration_seconds>0?segments[chunk_index].samples:0;
-            auto prepared=prepare_segment(options,last_prompt_,vocabulary_);
+            auto prepared=prepare_segment(options,prompt,vocabulary_);
             require(prepared.frames==segments[chunk_index].frames&&prepared.prompt/FRAME==planned.prompt_frames&&double(prepared.predicted-prepared.prompt)/SAMPLE_RATE==segments[chunk_index].duration_seconds,"Reference audio changed after planning; retry generation");
             check_cancelled();
             auto synthesis_start=Clock::now();
@@ -320,14 +343,18 @@ public:
             result.frontend_seconds+=prepared.seconds;result.synthesis_seconds+=generation_seconds;
             result.frames=std::max(result.frames,prepared.frames);result.prompt_frames=prepared.prompt/FRAME;result.frontend_precision=prepared.frontend_precision;
             if(segments.size()>1){size_t fade=std::min(size_t(120),waveform.size()/2);if(fade>1)for(size_t i=0;i<fade;++i){float gain=float(i)/float(fade-1);waveform[i]*=gain;waveform[waveform.size()-1-i]*=gain;}}
+            const size_t first=combined.size();
             if(chunk_index)combined.insert(combined.end(),size_t(SAMPLE_RATE*0.12),0.0f);
             combined.insert(combined.end(),waveform.begin(),waveform.end());
+            // Preview exactly the samples of the final output, including fades & gaps.
+            if(preview&&segments.size()>1)preview(combined.data()+first,combined.size()-first);
             if(progress){progress(chunk_index+1,segments.size(),segments[chunk_index].text);check_cancelled();}
         }
         require(double(combined.size())/SAMPLE_RATE==planned.duration_seconds,"Generated length differs from the plan");
         check_cancelled();
-        write_wav(output_wav,combined);
-        result.output_path=fs::absolute(output_wav);result.duration_seconds=double(combined.size())/SAMPLE_RATE;
+        result.duration_seconds=double(combined.size())/SAMPLE_RATE;
+        if(audition)audition->samples=std::move(combined);
+        else {write_wav(output_wav,combined);result.output_path=fs::absolute(output_wav);}
         result.request_seconds=elapsed(start);
         result.model_load_seconds=load_seconds_;result.load_count=1;result.request_index=++completed_;result.binding_rebuild_count=binding_rebuilds_.load();
         result.model_evaluations=model_evaluations_.load();result.ort_runs=ort_runs_.load();

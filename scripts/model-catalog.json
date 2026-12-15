@@ -1,0 +1,48 @@
+{
+  "version": "0.1.0-beta.1",
+  "model_pack_version": "0.1.0-beta.1",
+  "model_config": {
+    "repository": "LeeSangHoon/WaveGen",
+    "revision": "34d38787a354d81c48d77a97b6483aa52648f192",
+    "url": "https://huggingface.co/LeeSangHoon/WaveGen/resolve/34d38787a354d81c48d77a97b6483aa52648f192/config.json",
+    "sha256": "86a0a2876ef05d4e4dff4391c6d9edac2b33adc83fbf4bffb0c5be204c44b477"
+  },
+  "assets": [
+    {
+      "id": "vspec",
+      "name": "WaveGen-Studio-0.1.0-beta.1-vspec-windows-x64.zip",
+      "url": "https://huggingface.co/LeeSangHoon/WaveGen/resolve/34d38787a354d81c48d77a97b6483aa52648f192/studio/v0.1.0-beta.1/WaveGen-Studio-0.1.0-beta.1-vspec-windows-x64.zip",
+      "sha256": "a3658a7b25c6a1d11b675d9ce2767ef10f8847e2be631527203fe01f9237b28e",
+      "size": 1112344435,
+      "required": false,
+      "files": {
+        "licenses/CC-BY-NC-4.0-Legal-Code.txt": "41003d4a74749c0220e33dd415042164b5a1093ed401f36277234f772d22d3d0",
+        "licenses/WaveGen-Code-MIT.txt": "c53b42fee265f3706d672dfe9564dfe763ff7f8943641295938b53b2789de0f7",
+        "licenses/WaveGen-Model-CC-BY-NC-4.0.txt": "73fb40ec1bc3a223b4696b76c34c238d1cb0fa7f6deafb1ffbd9ee8ee494b79e",
+        "licenses/WaveGen-ThirdPartyNotices.md": "f5d23c2b34cc67dfb255a2900083c2c4c34e386b3f10809af8516c53661db4b9",
+        "model/vspec/frontend_precision.txt": "e15af8f3ef9a5f0e056e44a15e7fdb50c18e8121470230157d834fc92d9f944b",
+        "model/vspec/hann_window.f32": "3a8d9fac0e1e526de9bc4a0038e080c7671819d83dbcc28ac206cacf2fbfe1d0",
+        "model/vspec/mel_filter.f32": "57de1b185adfddfc354b90398d9a64ed70e6f4980378faa26fff6bba33a85fa3",
+        "model/vspec/model_contract.json": "295a2f49df0a2c6c19c5b80d318d192c381421c3ece0495b6ab509649cefce88",
+        "model/vspec/timesteps.f32": "b209d45e3a315293c8448d2eaaa9444853a5379e4738df8d93456971fb97a534",
+        "model/vspec/vocab.txt": "836aabf4c2306d215ce4331524d216e29ccecbc9588c75c73d9b3e77439c2692",
+        "model/vspec/wavegen_vspec_step.onnx": "2b202e2f76228361a530f18d96f122e0a1675b18f5a64e820571cc61e27bb848",
+        "model/vspec/wavegen_vspec_step.onnx.data": "a1f98f6e05a09e3afc5bbdf7add3f305fa60af6f35f0672b082fd0b89901c24b"
+      }
+    },
+    {
+      "id": "reuse",
+      "name": "WaveGen-Studio-0.1.0-beta.1-reuse-windows-x64.zip",
+      "url": "https://huggingface.co/LeeSangHoon/WaveGen/resolve/34d38787a354d81c48d77a97b6483aa52648f192/studio/v0.1.0-beta.1/WaveGen-Studio-0.1.0-beta.1-reuse-windows-x64.zip",
+      "sha256": "001db3560a7e3191dc249c3f2ac7c40647f4beec532a579590969b36e249b193",
+      "size": 36268755,
+      "required": false,
+      "files": {
+        "model/reuse/LICENSE-Mamba-Apache-2.0.txt": "760939b000194d04548ede6a857bbe735d1695d8422ec85955c8e2bd7f4b95c5",
+        "model/reuse/LICENSE-OpenMDW-1.1.txt": "a3d882953f026d3e2fdd57842d9c522c8320d4c0388af2278bcf4d438d255a2c",
+        "model/reuse/reuse.onnx": "5bea870cceb08e4b453b18749f3597c528b039835d1a7c0bc926b53612677070",
+        "model/reuse/reuse_contract.json": "0493ebfdcbcb65527690d3fceb84d88569e4d1671fb7b341a42a71be0e0a0126"
+      }
+    }
+  ]
+}

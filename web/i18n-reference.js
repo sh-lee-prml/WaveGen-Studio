@@ -48,6 +48,7 @@
     "asr.failed": ["Couldn’t transcribe this clip. Retry or enter the words manually.", "대사를 인식할 수 없습니다. 다시 시도하거나 직접 입력하세요.", "识别失败。请重试或手动输入。", "文字起こしできませんでした。再試行するか手入力してください。"],
     "asr.unsupported": ["The detected language may be unsupported. Check that the recording is in English or Mandarin, then enter the words manually.", "영어 또는 중국어로 인식되지 않았습니다. 녹음 언어를 확인하고 직접 입력하세요.", "识别到的语言可能不支持。请确认录音为中文或英文，然后手动输入。", "認識した言語に対応していない可能性があります。録音が英語か中国語であることを確認し、手入力してください。"],
     "asr.unavailable": ["Enter the words manually or run Install-Transcription.cmd for local transcription.", "대사를 직접 입력하거나 Install-Transcription.cmd를 실행해 로컬 음성 인식을 설치하세요.", "请手动输入或运行 Install-Transcription.cmd 以安装本地语音识别。", "手入力するか、Install-Transcription.cmd を実行してローカル音声認識をインストールしてください。"],
+    "asr.managedUnavailable": ["Type the words or install local transcription.", "대사를 직접 입력하거나 로컬 자동 전사를 설치하세요.", "请手动输入或安装本地转写。", "手入力するかローカル文字起こしを導入してください。"],
     "asr.suggestion": ["Your text is unchanged. Compare it with this transcript.", "입력한 대사를 유지했습니다. 인식 결과와 비교해 보세요.", "已保留原文，可与识别结果对照。", "入力した文章を保持しました。認識結果と比較してください。"],
     "asr.use": ["Use this transcript", "인식 결과 적용", "使用识别结果", "この文字起こしを使用"],
     "referenceX.loaded": ["Original loaded. Nothing changes until you edit a setting.", "원본을 불러왔어요. 설정을 바꾸기 전에는 저장된 음성을 변경하지 않아요.", "已加载原始音频。修改设置前，不会更改已保存的音频。", "元音声を読み込みました。設定を変更するまで保存済みの音声は変わりません。"],

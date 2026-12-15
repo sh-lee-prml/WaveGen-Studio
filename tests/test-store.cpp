@@ -34,6 +34,8 @@ int main(int argc,char** argv){
         const std::string id=initial[0].at("id");auto saved=store.get_voice(id);const auto audio=studio::read_text(config.data_dir/"voices"/saved.at("audio_file").get<std::string>());
         store.save_voice(id,"My retained voice",saved.at("reference_text"),std::nullopt,std::nullopt,Json::object());
         studio::Store reopened(config);check(reopened.get_voice(id).at("name")=="My retained voice","Restart overwrote user edits");
+        check(initial[0].at("revision")==studio::Store::revision(saved)&&
+              initial[0].at("revision")!=studio::Store::revision(reopened.get_voice(id)),"Voice revisions must detect profile changes");
         reopened.delete_voice(id);bool missing=false;try{reopened.get_voice(id);}catch(const studio::HttpError& e){missing=e.code==404;}check(missing,"Trash did not hide voice");
         studio::Store again(config);Json trash_warnings=Json::array();check(again.list_voices(trash_warnings).size()==initial.size()-1,"Restart resurrected a trashed preset");
         again.restore_voice(id);check(again.get_voice(id).at("name")=="My retained voice","Restore lost edited name");
@@ -50,6 +52,27 @@ int main(int argc,char** argv){
         const auto peaks=studio::waveform_peaks(waveform);
         check(peaks.size()==800&&peaks[203]==1&&std::abs(peaks.front()-0.5f)<0.001f&&
               std::abs(peaks.back()-0.25f)<0.001f,"Waveform lost boundary samples");
+        studio::SectionPreview stream;std::string section;
+        stream.start("one");stream.append("one",signal.data(),8192);
+        check(stream.read("one",0,section)==200&&section==studio::read_text(waveform).substr(44,8192*2),"PCM preview differs from WAV");
+        check(stream.read("one",0,section)==409,"Duplicate cursor replayed audio");
+        stream.append("one",signal.data(),512);stream.finish("one",true);
+        check(stream.read("one",1,section)==410,"Cancelled preview should discard queued PCM");
+        stream.start("new");stream.append("one",signal.data(),512);stream.finish("new",false);
+        check(stream.read("new",0,section)==410,"An earlier producer contaminated the next request");
+        studio::AudioReview review;
+        std::vector<int16_t> pcm(5*SAMPLE_RATE,3400);
+        std::fill(pcm.begin()+SAMPLE_RATE,pcm.begin()+SAMPLE_RATE*3,0);
+        std::fill(pcm.begin()+SAMPLE_RATE*3,pcm.begin()+SAMPLE_RATE*4,120);
+        std::fill(pcm.begin()+SAMPLE_RATE*4-6,pcm.begin()+SAMPLE_RATE*4+5,32767);
+        std::fill(pcm.begin()+SAMPLE_RATE*4+4800,pcm.begin()+SAMPLE_RATE*4+4810,32767);
+        review.push(pcm.data(),SAMPLE_RATE*4);
+        review.push(pcm.data()+SAMPLE_RATE*4,SAMPLE_RATE);
+        auto flags=review.report();
+        check(flags.at("count")==3&&flags["markers"][0]["kind"]=="silence"&&flags["markers"][1]["kind"]=="quiet"&&
+              flags["markers"][2]["kind"]=="clip","Signal review should find silence, low level and clipping across buffers");
+        studio::AudioReview clean;studio::waveform_peaks(waveform,&clean);
+        check(clean.report().at("count")==0,"Short natural pauses should not be flagged");
         std::cout<<"Passed public Store checks: starter presets, transcripts, edit/reopen, trash/restart/restore, immutable reference, invalid-write rollback. No GPU.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

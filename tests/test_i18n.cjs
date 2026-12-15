@@ -109,10 +109,15 @@ for(const match of app.matchAll(/\bt\(\s*["']([a-zA-Z][\w.]+)["']\s*[,)]/g))lite
 for(const match of editor.matchAll(/\b(?:t|mark)\(\s*["']([a-zA-Z][\w.]+)["']\s*[,)]/g))literalKeys.add(match[1]);
 for(const match of referenceEditor.matchAll(/\b(?:t|mark|translate)\(\s*["']([a-zA-Z][\w.]+)["']\s*[,)]/g))literalKeys.add(match[1]);
 for(const match of referenceEditor.matchAll(/data-reference-label="([a-zA-Z][\w.]+)"/g))literalKeys.add(match[1]);
+const workbench=['workspace.js','capture.js','microphone-worklet.js'];
+for(const file of workbench) {
+  const source=fs.readFileSync(path.join(webRoot,file),'utf8');
+  for(const match of source.matchAll(/\bt\(\s*["']([a-zA-Z][\w.]+)["']\s*[,)]/g))literalKeys.add(match[1]);
+}
 for(const key of literalKeys)assert(keys.includes(key),'Unknown literal locale key: '+key);
 mark('All literal HTML and application translation references resolve',{referenced_keys:literalKeys.size});
 const report={created_at:new Date().toISOString(),passed:checks.length,failed:0,keys_per_locale:keys.length,
   scope:'Actual local dictionaries, variable interpolation and locale policy. Browser UI behavior is verified separately.',
-  sources:Object.fromEntries([...scripts,'app.js','index.html','style.css',...(referenceEditor?['reference-editor.js']:[])].map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(webRoot,file))).digest('hex')])),checks};
+  sources:Object.fromEntries([...scripts,...workbench,'app.js','index.html','style.css',...(referenceEditor?['reference-editor.js']:[])].map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(webRoot,file))).digest('hex')])),checks};
 fs.writeFileSync(path.join(__dirname,'i18n_validation.json'),JSON.stringify(report,null,2)+'\n');
 console.log(JSON.stringify({passed:report.passed,failed:0,keys_per_locale:keys.length}));

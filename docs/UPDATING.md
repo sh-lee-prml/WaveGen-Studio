@@ -2,9 +2,9 @@
 
 ## Automatic app updates
 
-**Upgrading to 0.4** · Mandarin and mixed-language synthesis work with the existing Flash and V-Spec packs. To update immediately from 0.2 or 0.3, choose **Quit app** and run **Update-WaveGen-Studio.cmd**. If you already see **0.4 (beta)**, the app update is complete.
+**Upgrading to 0.5** · Finish your queue, choose **Quit app**, then run **Update-WaveGen-Studio.cmd**. After relaunch, look for **0.5 (beta)**. This app update reuses verified runtime and model packs. It keeps voice profiles, recordings and your installed components.
 
-- **Automatic Reference Text** · With 0.4 closed, run **Install-Transcription.cmd** once to add [Cohere Transcribe 2 Nano](INSTALL.md#local-transcription) (520 MiB). App updates preserve installed models and leave this download optional. Manual text entry remains available.
+- **Models** · Install or remove V-Spec, RE-USE or [local transcription](INSTALL.md#local-transcription) while Studio is idle. Flash stays installed. If you enter Reference Text yourself, you can skip the 520 MiB transcription model.
 - **Codex and Claude Code** · If you used the bundled installer, run **Install-Agent-Skill.cmd** again and open a new agent session. The app updater leaves user-installed skills untouched. [Skill guide](USER_GUIDE.md#agent-skill)
 
 Starting with 0.3, the launcher opens Studio and checks GitHub in the background at most once every 24 hours. It downloads a newer compatible app ZIP, including published betas, and verifies the manifest and archive against the SHA-256 digests in the GitHub release. The next time you launch after quitting, Studio installs the cached update before opening. Your model selection, recordings, and voices stay in place. Releases that require a different runtime or model pack need a manual update.
@@ -29,7 +29,7 @@ The updater requires the application to be closed, keeps `data/` and unmanaged f
 ## Select the version and models
 
 ```powershell
-& .\scripts\update.ps1 -InstallDirectory 'C:\Apps\WaveGen Studio' -ReleaseTag 'v0.4.0-beta.1' -Models flash,vspec,reuse
+& .\scripts\update.ps1 -InstallDirectory 'C:\Apps\WaveGen Studio' -ReleaseTag 'v0.5.0-beta.1' -Models flash,vspec,reuse
 ```
 
 Without a tag the script selects the latest published release, including betas. Since 0.2, the updater keeps the models you already installed. To choose specific packs, pass `-Models`. If your 0.1 installation has only some packs, extract the new app ZIP to a separate folder. Run the new folder's update script with `-InstallDirectory` pointing to the existing installation and omit `-Models` to keep your selection. The install script can also add missing model packs to an existing destination. `-ManifestPath` and `-CacheDirectory` support a local manifest/cache. `-InstallVcRuntime` opts into running Microsoft's official runtime installer if needed.

@@ -22,6 +22,7 @@
     download: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   };
   const generateIcon = $("generate-icon").innerHTML;
+  let desk = null, capture = null;
   const initialDraft = readDraft();
   const pendingRequest = readPending();
   const state = {
@@ -68,8 +69,8 @@
     return { completed: needsEnhancement ? matching.find(item => item.enhanced === true) : matching[0],
       raw: needsEnhancement ? matching.find(item => item.enhanced !== true) || state.history.find(item => String(item.id) === String(request?.source_id)) : null };
   }
-  function nativeBusy(value = state.status.state) { return ["generating", "loading_model", "loading_enhancement", "enhancing"].includes(value); }
-  function isBusy() { return state.generating || state.speechEditing || !!state.enhancementJob || state.recovering || nativeBusy(); }
+  function nativeBusy(value = state.status.state) { return ["generating", "loading_model", "loading_enhancement", "enhancing", "managing", "releasing"].includes(value); }
+  function isBusy() { return !!desk?.managing() || state.generating || state.speechEditing || !!state.enhancementJob || state.recovering || nativeBusy(); }
   function enhancementAvailable() { return state.status.enhancement?.available === true; }
   function enhancementIssue() { return $("enhance-output").checked && !enhancementAvailable() ? t("enhance.unavailable") : ""; }
   function enhancementStatusText() {
@@ -304,6 +305,7 @@
   }
 
   function renderVoices() {
+    desk?.syncLibrary();
     $("voice-count").textContent = state.voices.length;
     $("trash-count").textContent = state.trash.length;
     $("library-active").setAttribute("aria-pressed", String(!state.showingTrash));
@@ -316,10 +318,10 @@
     }
     if (state.voicesLoading) return;
     const query = $("voice-search").value.trim().toLowerCase();
-    const voices = state.voices.filter(voice => [voice.name, voice.description, voice.source?.speaker]
+    const voices = desk ? desk.voices(query) : state.voices.filter(voice => [voice.name, voice.description, voice.source?.speaker]
       .some(value => typeof value === "string" && value.toLowerCase().includes(query)));
     if (!voices.length) {
-      $("voice-list").innerHTML = `<div class="library-empty"><strong>${state.voicesError ? t("library.loadError") : query ? t("library.noMatch") : t("library.empty")}</strong>${state.voicesError ? t("library.reconnectHint") : query ? t("library.searchHint") : t("library.emptyHint")}</div>`;
+      $("voice-list").innerHTML = `<div class="library-empty"><strong>${desk?.filtered() ? t("desk.noMatch") : state.voicesError ? t("library.loadError") : query ? t("library.noMatch") : t("library.empty")}</strong>${desk?.filtered() ? "" : state.voicesError ? t("library.reconnectHint") : query ? t("library.searchHint") : t("library.emptyHint")}</div>`;
     } else {
       $("voice-list").innerHTML = voices.map((voice) => {
         const selected = String(voice.id) === state.selectedId;
@@ -327,7 +329,8 @@
         if (voice.preset_modified) label = t("libraryX.modifiedPreset");
         else if (voice.preset) label = voice.description || voice.source?.speaker || t("libraryX.preset");
         else if (voice.builtin) label = t("library.example");
-        return `<div class="voice-card${selected ? " is-selected" : ""}"><button class="voice-select" type="button" data-voice-id="${escapeHtml(voice.id)}" aria-pressed="${selected}" title="${escapeHtml(voice.name)}"><span class="avatar" data-color="${avatarColor(voice.id)}" aria-hidden="true">${avatarContents(voice)}</span><span class="voice-card-copy"><strong>${escapeHtml(voice.name)}</strong><small>${escapeHtml(label)}</small></span>${selected ? `<span class="voice-selected-icon">${icons.check}</span>` : ""}</button></div>`;
+        const tags = desk?.tags(voice.id) || "";
+        return `<div class="voice-card${selected ? " is-selected" : ""}"><button class="voice-select" type="button" data-voice-id="${escapeHtml(voice.id)}" aria-pressed="${selected}" title="${escapeHtml(voice.name)}"><span class="avatar" data-color="${avatarColor(voice.id)}" aria-hidden="true">${avatarContents(voice)}</span><span class="voice-card-copy"><strong>${escapeHtml(voice.name)}</strong><small>${escapeHtml(tags || label)}</small></span>${selected ? `<span class="voice-selected-icon">${icons.check}</span>` : ""}</button>${desk?.starButton(voice) || ""}</div>`;
       }).join("");
     }
     renderSelection();
@@ -363,9 +366,9 @@
     const busy = isBusy();
     const ready = state.status.state === "ready" && !state.stopped;
     $("generate-button").disabled = !ready || busy || !!modelIssue() || !!enhancementIssue() || !selectedVoice() || !$("generation-text").value.trim() || state.plan.state !== "ready";
-    $("enhance-output").disabled = busy || state.stopped || (!enhancementAvailable() && !$("enhance-output").checked);
+    $("enhance-output").disabled = (!desk && busy) || state.stopped || (!enhancementAvailable() && !$("enhance-output").checked);
     setText("enhance-output-status", enhancementStatusText());
-    renderModelControl("generation-model", "generation-model-hint", state.modelId, busy || state.stopped);
+    renderModelControl("generation-model", "generation-model-hint", state.modelId, (!desk && busy) || state.stopped);
     $("generate-button").classList.toggle("is-generating", busy);
     const icon = $("generate-icon");
     if (icon.dataset.busy !== String(busy)) {
@@ -397,13 +400,15 @@
     if ($("enhance-result")) $("enhance-result").disabled = $("enhance-result").hidden || !ready || busy || !enhancementAvailable();
     renderReferenceEnhancement();
     refreshOutputStatus();
+    capture?.render();
+    desk?.sync();
   }
   function renderStatus() {
     const versionNode = $("app-version");
     if (versionNode && state.status.display_version) versionNode.textContent = state.status.display_version;
     const current = state.stopped ? "stopped" : state.status.state;
     $("model-status").dataset.state = current;
-    $("model-status-text").textContent = { ready: t("status.ready"), loading: t("generate.loading"), loading_model: t("models.loading", { model: modelName(modelId(state.status.active_model_id)) }), loading_enhancement: t("enhance.loading"), enhancing: t("enhance.working"), generating: t("generate.working"), error: t("status.error"), stopped: t("status.stopped") }[current] || t("generate.loading");
+    $("model-status-text").textContent = { managing: t("packs.update"), releasing: t("packs.releasing"), ready: t("status.ready"), loading: t("generate.loading"), loading_model: t("models.loading", { model: modelName(modelId(state.status.active_model_id)) }), loading_enhancement: t("enhance.loading"), enhancing: t("enhance.working"), generating: t("generate.working"), error: t("status.error"), stopped: t("status.stopped") }[current] || t("generate.loading");
     $("model-status").title = state.status.state === "error" ? readableError(new Error(state.status.message || "")) : $("model-status-text").textContent;
     $("connection-notice").hidden = state.stopped || (state.connected && state.status.state !== "error");
     $("connection-message").textContent = state.connected ? readableError(new Error(state.status.message || t("connection.modelFailure"))) : t("connection.notice");
@@ -425,14 +430,19 @@
       const previousInstance = state.status.instance_id;
       const previousAvailability = JSON.stringify(state.status.models?.map(model => [model.id, model.available]));
       const previousEnhancement = enhancementAvailable();
+      const previousEnhancementLoaded = state.status.enhancement?.loaded;
       const hadTranscription = state.status.transcription_available;
       const wasConnected = state.connected;
       state.status = await api("/api/status", { timeout: 7000 });
       state.connected = true;
+      if (previousEnhancement !== enhancementAvailable() || previousEnhancementLoaded !== state.status.enhancement?.loaded) {
+        const item = state.history.find(v => String(v.id) === state.renderedResultId);
+        if (item && $("generated-player")) refreshResultLabels(item);
+      }
       const restarted = previousInstance && state.status.instance_id && previousInstance !== state.status.instance_id;
-      if (state.modal && (restarted || hadTranscription !== state.status.transcription_available)) {
+      if (state.modal && (restarted || hadTranscription !== state.status.transcription_available || (previous === "managing" && state.status.state === "ready" && !state.modal.transcription))) {
         cancelTranscription(state.modal);
-        if (state.modal.file && !$("reference-text").value.trim()) queueTranscription(state.modal);
+        if (state.modal.file && state.status.state !== "managing" && !$("reference-text").value.trim()) queueTranscription(state.modal);
         renderTranscription(state.modal);
       }
       if (restarted) state.renderedResultId = "";
@@ -567,7 +577,7 @@
       setText("plan-status", t(count > 1 ? "plan.summaryMany" : "plan.summaryOne", { duration: formatDuration(plan.duration_seconds), count }));
       $("plan-count").textContent = `(${count})`;
       $("plan-segments").innerHTML = (plan.segments || []).map((segment, index) => `<li><span class="segment-label">${index + 1} · ${escapeHtml(formatDuration(segment.duration_seconds))}</span><p>${escapeHtml(segment.text)}</p></li>`).join("");
-      $("plan-preview").hidden = !(plan.segments || []).length;
+      $("plan-preview").hidden = desk ? count < 2 : !(plan.segments || []).length;
       $("plan-retry").hidden = true;
     } catch (error) {
       if (revision !== state.planRevision || key !== planKey()) return;
@@ -718,7 +728,7 @@
     const controller = new AbortController();
     pendingWaveform = controller;
     try {
-      const { peaks } = await api("/api/waveform/outputs/" + encodeURIComponent(active.id), { signal: controller.signal });
+      const { peaks, review } = await api("/api/waveform/outputs/" + encodeURIComponent(active.id), { signal: controller.signal });
       if (controller.signal.aborted || waveform !== $("result-waveform")) return;
       if (!Array.isArray(peaks) || !peaks.length || !peaks.every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return;
       $("result-peaks").setAttribute("d", waveformPath(peaks));
@@ -762,6 +772,7 @@
         }
       });
       syncPosition();
+      desk?.review(active, review, player);
     } catch {
       // The native audio transport still works if a peak preview is unavailable.
     } finally {
@@ -770,6 +781,7 @@
   }
   function renderResults() {
     renderHistory();
+    desk?.recent();
     refreshOutputStatus();
     const active = state.history.find((item) => String(item.id) === state.activeResultId);
     if (!active) {
@@ -798,6 +810,7 @@
         <input type="range" id="result-seek" value="0" min="0" step="0.1">
         <span id="result-position" aria-hidden="true"></span>
       </div>
+      <div id="review-checks" hidden></div>
       <div class="result-controls"><audio id="generated-player" controls preload="metadata" src="${escapeHtml(audioUrl)}"></audio><a id="result-download" class="download-button" href="${escapeHtml(audioUrl)}" download="${escapeHtml(downloadName(active))}">${icons.download}</a></div>
       <div class="result-bottom"><span id="result-duration"></span><span id="result-timing"></span></div>
       <p id="result-transcript-notice" class="result-transcript-notice" hidden></p>
@@ -922,6 +935,7 @@
     showToast(notice, false, { label: t("common.undo"), run: () => { if (isBusy() || state.stopped) return showToast(t("generate.otherBusy"), true); applyDraft(previous); showToast(t("result.undoDraft")); } });
   }
   function renderWorkingResult() {
+    if (state.request?.queue_id && $("generated-player")) { refreshOutputStatus(); return; }
     releaseResultPlayer();
     state.renderedResultId = "";
     refreshOutputStatus();
@@ -938,42 +952,59 @@
     $("show-output").hidden = !working && !available;
     setText("show-output", t("output.view"));
   }
-  async function generate() {
-    if (isBusy() || state.stopped) return;
+  function snapshotJob() {
     const voice = selectedVoice();
     const text = $("generation-text").value.trim();
     setError("generation-error");
-    if (!voice) return setError("generation-error", t("error.chooseVoice"));
-    if (!text) return $("generation-text").focus();
+    if (!voice) { setError("generation-error", t("error.chooseVoice")); return; }
+    if (!text) { $("generation-text").focus(); return; }
     const issue = modelIssue() || enhancementIssue() || textIssue(text, 5000, t("validation.generationLabel")) || durationIssue();
-    if (issue) return setError("generation-error", issue);
+    if (issue) { setError("generation-error", issue); return; }
     if (state.plan.state !== "ready" || state.plan.key !== planKey()) { schedulePlan(0); return; }
     const seed = $("seed-every-time").checked ? newRandomSeed() : Number($("seed").value || 0);
-    const settings = requestSettings();
-    const speed = settings.speed;
-    if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) return setError("generation-error", t("error.seed"));
-    if (!Number.isFinite(speed) || speed < .5 || speed > 2) return setError("generation-error", t("error.speed"));
+    const speed = requestSettings().speed;
+    if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) { setError("generation-error", t("error.seed")); return; }
+    if (!Number.isFinite(speed) || speed < .5 || speed > 2) { setError("generation-error", t("error.speed")); return; }
     onSeedChanged();
+    return { draft: { ...currentDraft(), seed, text }, revision: voice.revision, name: voice.name,
+      duration: state.plan.value?.duration_seconds, sections: state.plan.value?.segment_count || 1 };
+  }
+  async function generate(queued = null) {
+    if (isBusy() || state.stopped || state.status.state !== "ready") return;
+    const snapshot = queued || snapshotJob();
+    if (!snapshot) return;
+    const { draft, revision } = snapshot;
+    const { text, seed, voice_id } = draft;
+    const settings = requestSettings(draft);
+    const id = queued?.requestId || newRequestId();
+    const listening = !queued && desk?.listen(id, snapshot);
     state.generating = true;
-    const id = newRequestId();
-    state.request = { id, draft: currentDraft(), started_at: new Date().toISOString(), cancelled: false };
+    state.request = { id, draft, started_at: new Date().toISOString(), cancelled: false };
+    if (queued) state.request.queue_id = queued.id;
     storePending(state.request);
     updateGenerateButton();
     renderWorkingResult();
     scheduleStatusPoll(0);
+    let outcome;
     try {
-      const result = await api("/api/generate", { method: "POST", json: { voice_id: voice.id, text, seed, ...settings, request_id: id } });
-      if (result.raw_result && (result.cancelled || result.enhancement_failed)) { await keepRawResult(result.raw_result); return; }
-      if (result.cancelled) { showToast(t("cancel.done")); return; }
+      const result = await api("/api/generate", { method: "POST", json: { voice_id, text, seed, ...settings, request_id: id,
+        ...(revision ? { voice_revision: revision } : {}), ...(listening ? { preview: true } : {}) } });
+      if (result.raw_result && (result.cancelled || result.enhancement_failed)) {
+        outcome = { status: "done", result: result.raw_result.id, note: "queue.raw" };
+        await keepRawResult(result.raw_result); return outcome;
+      }
+      if (result.cancelled) { outcome = { status: "cancelled" }; showToast(t("cancel.done")); return outcome; }
       const item = result.result || result;
-      state.activeResultId = String(item.id);
+      outcome = { status: "done", result: item.id };
+      const keepPlaying = queued && $("generated-player")?.paused === false;
+      if (!keepPlaying) state.activeResultId = String(item.id);
       state.history = [item, ...state.history.filter((previous) => String(previous.id) !== String(item.id))];
       if (item.history_saved === false) state.unsavedResults.set(String(item.id), item);
       if (item.warning) updateWarnings("save", item.warning);
-      showToast(item.warning ? t("generate.completeWarning") : t("generate.complete"), !!item.warning);
-      await refreshHistory(item.id);
+      if (!queued || item.warning) showToast(item.warning ? t("generate.completeWarning") : t("generate.complete"), !!item.warning);
+      await refreshHistory(keepPlaying ? state.activeResultId : item.id);
     } catch (error) {
-      if (error.payload?.raw_result) { await keepRawResult(error.payload.raw_result); return; }
+      if (error.payload?.raw_result) { await keepRawResult(error.payload.raw_result); return { status: "done", result: error.payload.raw_result.id, note: "queue.raw" }; }
       if (!error.status) {
         await refreshStatus();
         const historyReady = await refreshHistory();
@@ -983,15 +1014,23 @@
           setError("generation-error", t("generate.recovering"));
         } else if (completed) { state.activeResultId = String(completed.id); showToast(t("generate.recovered")); }
         else if (raw) await keepRawResult(raw);
-        else setError("generation-error", readableError(error));
-      } else setError("generation-error", error.status === 409 ? t("generate.otherBusy") : readableError(error));
+        else if (!queued) setError("generation-error", readableError(error));
+        outcome = completed || raw ? { status: "done", result: (completed || raw).id } : { status: "interrupted" };
+      } else {
+        const changed = error.status === 409 && /voice changed/i.test(error.message);
+        const message = changed ? t("queue.changed") : error.status === 409 ? t("generate.otherBusy") : readableError(error, draft.model_id);
+        if (!queued) setError("generation-error", message);
+        outcome = { status: "failed", error: message, ...(changed ? { note: "queue.changed" } : {}) };
+      }
     } finally {
+      if (listening) desk?.finishListening(id, outcome?.status === "done");
       state.generating = false;
       if (!state.recovering) { clearPending(); renderResults(); }
       await refreshStatus();
       updateGenerateButton();
       scheduleStatusPoll();
     }
+    return outcome;
   }
   async function cancelGeneration() {
     if (!state.request || state.cancelPending || state.request.cancelled) return;
@@ -1000,6 +1039,7 @@
     updateGenerateButton();
     try {
       await api("/api/cancel", { method: "POST", json: { request_id: requestId } });
+      desk?.finishListening(requestId, false);
       if (state.request?.id === requestId) { state.request.cancelled = true; storePending(state.request); }
       if (state.request?.id === requestId) showToast(t("cancel.toast"));
     } catch (error) {
@@ -1277,15 +1317,17 @@
     setError("voice-error");
     renderAvatarEditor(); renderVoiceSource();
     updateSaveButton();
+    capture?.open();
     $("voice-dialog").showModal();
   }
   function voiceEditorDirty() {
     const draft = state.modal;
     if (!draft) return false;
-    return $("voice-name").value !== (draft.voice?.name || "") || $("reference-text").value !== (draft.voice?.reference_text || "") || !!draft.filename || draft.pendingSource || draft.audioDirty || !!draft.enhancementPreview || state.enhancementJob?.draft === draft || draft.avatarDirty || draft.avatarConverting || !!draft.avatarError || $("trim-silence").checked !== (draft.voice?.trim_enabled !== false);
+    return !!capture?.busy() || $("voice-name").value !== (draft.voice?.name || "") || $("reference-text").value !== (draft.voice?.reference_text || "") || !!draft.filename || draft.pendingSource || draft.audioDirty || !!draft.enhancementPreview || state.enhancementJob?.draft === draft || draft.avatarDirty || draft.avatarConverting || !!draft.avatarError || $("trim-silence").checked !== (draft.voice?.trim_enabled !== false);
   }
   function closeVoiceEditor(force = false) {
     if (state.saving) return;
+    capture?.stop();
     if (force !== true && voiceEditorDirty()) {
       $("voice-discard-confirmation").hidden = false;
       $("voice-discard-confirmation").scrollIntoView({ block: "nearest" });
@@ -1300,19 +1342,21 @@
     if (state.modal) state.modal.revision++;
     releasePreview(state.modal);
     releaseAvatarPreview(state.modal);
+    capture?.close();
     state.modal = null;
     $("voice-dialog").close();
   }
   function updateSaveButton() {
     const draft = state.modal;
     const enhancing = !!state.enhancementJob;
-    $("voice-save").disabled = state.saving || enhancing || !draft || draft.converting || !!draft.audioError || draft.avatarConverting || !!draft.avatarError;
+    capture?.render();
+    $("voice-save").disabled = !!capture?.busy() || state.saving || enhancing || !draft || draft.converting || !!draft.audioError || draft.avatarConverting || !!draft.avatarError;
     $("voice-save").textContent = state.saving ? t("voice.saving") : draft?.converting ? t("voice.processing") : draft?.avatarConverting ? t("libraryX.imageProcessing") : draft?.voice ? t("voice.saveChanges") : t("voice.save");
     $("voice-cancel").disabled = state.saving;
     $("voice-dialog-close").disabled = state.saving;
     $("voice-delete").disabled = state.saving || enhancing;
     $("voice-delete-confirm").disabled = state.saving || enhancing;
-    $("voice-audio").disabled = state.saving || enhancing;
+    $("voice-audio").disabled = !!capture?.busy() || state.saving || enhancing;
     $("voice-name").disabled = state.saving;
     $("reference-text").disabled = state.saving;
     if (draft) renderTranscription(draft);
@@ -1397,6 +1441,7 @@
     draft.suggestion = "";
   }
   function renderTranscription(draft) {
+    capture?.render();
     const installed = state.status.transcription_available === true;
     const available = !!(draft.file || draft.voice?.audio_url);
     const busy = !!draft.transcription;
@@ -1404,7 +1449,7 @@
     action.hidden = !installed || !available;
     action.disabled = !!(state.saving || draft.converting || draft.audioError);
     setText(action.id, t(busy ? "asr.stop" : draft.transcriptionStatus === "failed" ? "common.retry" : "asr.action"));
-    const key = !installed ? "unavailable" : busy ? "working" : draft.transcriptionStatus || "hint";
+    const key = !installed ? (state.status.managed_install ? "managedUnavailable" : "unavailable") : busy ? "working" : draft.transcriptionStatus || "hint";
     setText("transcription-status", t("asr." + key));
     $("reference-guidance").hidden = installed || draft.transcriptRequired;
     $("transcript-reminder").hidden = installed || !draft.transcriptRequired;
@@ -1681,7 +1726,7 @@
   async function saveVoice(event) {
     event.preventDefault();
     const draft = state.modal;
-    if (!draft || state.saving || state.enhancementJob || draft.converting || draft.audioError || draft.avatarConverting || draft.avatarError) return;
+    if (!draft || capture?.busy() || state.saving || state.enhancementJob || draft.converting || draft.audioError || draft.avatarConverting || draft.avatarError) return;
     setError("voice-error");
     if (draft.enhancementPreview && !draft.promptEnhancementApplied) {
       $("voice-enhancement-options").open = true;
@@ -1788,7 +1833,7 @@
     } finally { state.shuttingDown = false; }
   }
   function renderDraftLabels() {
-    renderModelControl("generation-model", "generation-model-hint", state.modelId, isBusy() || state.stopped);
+    renderModelControl("generation-model", "generation-model-hint", state.modelId, (!desk && isBusy()) || state.stopped);
     $("sample-script").hidden = !!$("generation-text").value.length;
     $("sample-script-zh").hidden = !!$("generation-text").value.length;
     const bytes = new TextEncoder().encode($("generation-text").value.trim()).length;
@@ -1853,6 +1898,7 @@
   }
   function refreshLocale() {
     i18n.applyStatic();
+    desk?.refreshLocale();
     document.documentElement.lang = i18n.getLocale() === "zh" ? "zh-CN" : i18n.getLocale();
     $("ui-language").value = i18n.getLocale();
     renderDraftLabels();
@@ -1912,6 +1958,7 @@
     $("history-search").focus();
   });
   $("change-voice").addEventListener("click", () => {
+    desk?.showLibrary();
     $("studio-workspace").dataset.library = "open";
     state.showingTrash = false;
     $("voice-search").value = "";
@@ -1961,7 +2008,7 @@
   systemTheme?.addEventListener("change", () => {
     if (themeSelect.value === "system") applyTheme("system");
   });
-  $("advanced-options").open = readStorage("wavegen.ui.advancedOpen", "false") === "true";
+  $("advanced-options").open = readStorage("wavegen.ui.advancedOpen", window.matchMedia?.("(min-width: 1081px)")?.matches ? "true" : "false") === "true";
   $("advanced-options").addEventListener("toggle", () => writeStorage("wavegen.ui.advancedOpen", $("advanced-options").open));
   $("ui-language").addEventListener("change", (event) => i18n.setLocale(event.target.value));
   window.addEventListener("studio-locale-change", refreshLocale);
@@ -1978,6 +2025,7 @@
     if (!button) return;
     showWorkspace("create");
     state.selectedId = button.dataset.voiceId;
+    desk?.remember(state.selectedId);
     state.requireVoiceSelection = false;
     onDraftChanged();
     renderVoices();
@@ -1988,7 +2036,7 @@
   $("generation-text").value = initialDraft.text;
   $("generation-model").value = initialDraft.model_id;
   $("generation-model").addEventListener("change", (event) => {
-    if (isBusy() || state.stopped) { renderModelControl("generation-model", "generation-model-hint", state.modelId, true); return; }
+    if ((!desk && isBusy()) || state.stopped) { renderModelControl("generation-model", "generation-model-hint", state.modelId, true); return; }
     state.modelId = event.target.value; onDraftChanged();
   });
   $("speed").value = initialDraft.speed;
@@ -2012,9 +2060,9 @@
   $("duration-mode").addEventListener("change", onDraftChanged);
   $("duration-seconds").addEventListener("input", onDraftChanged);
   $("split-long-text").addEventListener("change", onDraftChanged);
-  $("enhance-output").addEventListener("change", () => { if (isBusy()) { $("enhance-output").checked = (state.request?.draft?.enhance_output ?? readDraft().enhance_output) === true; return; } onDraftChanged(); });
+  $("enhance-output").addEventListener("change", () => { if (!desk && isBusy()) { $("enhance-output").checked = (state.request?.draft?.enhance_output ?? readDraft().enhance_output) === true; return; } onDraftChanged(); });
   $("plan-retry").addEventListener("click", () => schedulePlan(0));
-  $("generate-button").addEventListener("click", generate);
+  $("generate-button").addEventListener("click", () => generate());
   $("show-output").addEventListener("click", () => {
     $("current-output").focus({ preventScroll: true });
     $("current-output").scrollIntoView({ block: "start", behavior: "auto" });
@@ -2155,6 +2203,13 @@
       updateSaveButton();
     }
   });
+  const bridge = { $, api, authenticatedFetch, state, t, escapeHtml, formatDuration, playbackTime, showToast, setText,
+    currentDraft, selectedVoice, modelIssue, modelName, enhancementIssue, planKey, snapshotJob, generate, cancelGeneration,
+    renderVoices, renderResults, showWorkspace, refreshStatus, refreshHistory, scheduleStatusPoll, newRequestId,
+    isBusy, updateGenerateButton, pauseOtherAudio, readableError, safeAudioUrl, encodePcmWav, chooseAudio, updateSaveButton,
+    onDraftChanged, readStorage, writeStorage };
+  capture = window.StudioCapture?.init(bridge);
+  desk = window.StudioWorkspace?.init(bridge);
   refreshLocale();
   onDraftChanged();
   if (state.recovering) renderWorkingResult();

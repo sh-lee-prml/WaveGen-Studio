@@ -1,4 +1,4 @@
-# WaveGen Studio · 0.4 (beta)
+# WaveGen Studio · 0.5 (beta)
 
 [English](README.md) · [설치](docs/INSTALL_KO.md) · [사용법](docs/USER_GUIDE_KO.md) · [개발·빌드](docs/BUILDING.md) · [목소리 기여](docs/VOICE_CONTRIBUTIONS_KO.md)
 
@@ -8,26 +8,26 @@
 
 [WaveGen](https://github.com/sh-lee-prml/WaveGen)으로 영어와 중국어(표준 중국어) 음성을 만들고 편집하는 Windows 앱입니다. 한 대본에 두 언어를 섞어 쓸 수 있습니다. 네이티브 C++ 앱과 브라우저 화면을 사용하며, **Python을 설치할 필요가 없습니다.**
 
-**0.4 주요 변경 사항** · 한자를 그대로 입력해 중국어 음성을 만들 수 있습니다. 내 목소리를 추가하면 [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)가 선택한 구간의 대사를 이 PC에서 자동으로 입력합니다. 저장 전에 녹음과 대조하세요. [Codex와 Claude Code](#codex와-claude-code에서-사용하기)에서도 두 언어를 지원합니다.
+**0.5 주요 변경 사항** · 마이크 녹음에서 추천 구간을 비교하고 저장 전에 Flash로 시험 합성할 수 있습니다. 대본마다 목소리와 설정을 달리해 대기열에 추가하거나, 긴 글을 생성하는 동안 먼저 끝난 구간부터 들어 보세요. 파형에서 무음과 음량이 의심되는 구간으로 바로 이동할 수 있습니다. [작업 화면과 대기열](docs/USER_GUIDE_KO.md#작업-화면과-대기열)
 
-![화이트 테마에서 목소리를 선택하고 대본으로 생성한 음성을 재생하는 화면](docs/images/studio-white.png)
+![화이트 테마의 영중 혼합 대본, V-Spec 설정과 Iris 음성 파형](docs/images/studio-white.jpg)
 
-[블랙 테마 화면 보기](docs/images/studio-black.png)
+[블랙 테마에서 대기열 보기](docs/images/studio-black.jpg)
 
 ## 시작하기
 
-**[Windows 베타 다운로드](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.4.0-beta.1/WaveGen-Studio-0.4.0-beta.1-app-windows-x64.zip)** · [설치 안내](docs/INSTALL_KO.md)
+**[Windows 베타 다운로드](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.5.0-beta.1/WaveGen-Studio-0.5.0-beta.1-app-windows-x64.zip)** · [설치 안내](docs/INSTALL_KO.md)
 
-**0.3에서 업데이트하는 경우** 앱을 업데이트한 뒤 **앱 종료**를 누르고 **Install-Transcription.cmd**를 한 번 실행하면 대사를 자동으로 입력할 수 있습니다. 앱에 동봉된 스킬을 쓰는 경우 **Install-Agent-Skill.cmd**도 다시 실행하세요. [업데이트 안내](docs/UPDATING_KO.md)
+**이미 설치한 경우** · **앱 종료**를 누른 뒤 **Update-WaveGen-Studio.cmd**를 실행하고 다시 시작하세요. 기존 목소리와 녹음, 런타임, 설치한 모델을 유지합니다. [자동·수동 업데이트 안내](docs/UPDATING_KO.md)
 
 1. 쓰기 가능한 폴더에 압축을 풀고 **Install-WaveGen-Studio.cmd**를 실행해 검증된 런타임·모델을 받습니다. NVIDIA 드라이버와 Microsoft 런타임은 [설치 안내](docs/INSTALL_KO.md)를 참고하세요.
 2. **Launch-WaveGen-Studio.cmd**를 실행합니다. DLL과 나머지 폴더도 함께 보관하세요.
-3. 목소리를 고르고 `你好，欢迎使用 WaveGen Studio。` 같은 문장을 입력해 음성을 생성하세요. 작성 영역 옆에서 바로 들을 수 있고, 이전 결과는 **녹음 보관함**에 남습니다.
-4. **내 목소리 추가**에서 사용 권한이 있는 녹음을 불러오세요. **자동 최적화**를 눌러 선택한 구간을 들어 보고, 인식한 대사를 확인하고 수정한 뒤 저장합니다.
+3. 목소리를 고르고 `你好，欢迎使用 WaveGen Studio。` 같은 문장을 입력해 음성을 생성하세요. 대본 아래에서 바로 들을 수 있고, 이전 결과는 **녹음 보관함**에 남습니다.
+4. **내 목소리 추가**에서 직접 녹음하거나 사용 권한이 있는 파일을 불러오세요. [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)가 입력한 대사를 확인하거나 직접 입력한 뒤 **Flash로 시험 합성**을 눌러 보세요.
 
 앱과 런타임은 GitHub Releases에서, Flash·V-Spec·RE-USE 네이티브 모델 팩은 원래 [LeeSangHoon/WaveGen Hugging Face 저장소](https://huggingface.co/LeeSangHoon/WaveGen)에서 받습니다. 변경되지 않는 리비전에 고정하고 체크섬을 확인하며, 업데이트할 때 이미 검증한 모델은 재사용합니다.
 
-첫 요청은 모델을 불러오는 시간이 필요할 수 있습니다. 불러온 모델은 다음 요청을 위해 메모리에 유지됩니다. 브라우저 탭을 닫아도 앱은 실행 중이며, **앱 종료**를 눌러야 메모리가 해제됩니다.
+**모델**에서 선택 모델을 설치하거나 삭제하고 GPU 메모리를 관리할 수 있습니다. **성능 우선**은 사용한 모델을 유지하고, **균형**은 10분간 쓰지 않은 모델을 해제합니다. **저메모리**는 GPU에 모델을 하나씩 올립니다. 수동 해제도 가능합니다. 탭을 닫으면 대기열 처리가 멈춥니다. 실행 중인 앱까지 종료하려면 **앱 종료**를 선택하세요.
 
 ## Codex와 Claude Code에서 사용하기
 
@@ -44,12 +44,14 @@ Studio 설치 폴더에서 **Install-Agent-Skill.cmd**를 실행하고 **Codex**
 | 영역 | 기능 |
 | --- | --- |
 | 음성 생성 | WaveGen-Flash 4단계 / V-Spec 50단계, 긴 글 자동 분할, 고정·랜덤 시드, 속도, 목표 길이 |
-| 목소리 보관 | 이름·참조 음성·이미지 프로필, 원본 보존, 편집 이력, 휴지통과 복원 |
-| 참조 음성 준비 | WAV/MP3 가져오기, 구간 자동 선택과 음량 보정, 대사 자동 입력 및 수정, 파형 미리 듣기와 되돌리기 |
+| 목소리 관리 | 즐겨찾기, 최근 사용, 프로필별 검색 태그 최대 6개, 이미지, 원본 보존, 편집 이력과 복원 |
+| 참조 음성 준비 | 마이크 녹음과 음량계, WAV/MP3 가져오기, 최대 3개 추천 구간, 자동 대사 입력과 수정, Flash 시험 합성 |
+| 대기열과 재생 | 탭당 최대 24개 작업, 현재 작업 후 일시 정지, 재시도, 최근 결과 재생, 직접 생성 시 구간별 미리 듣기 |
+| 오디오 점검 | 긴 무음, 음량 변화와 클리핑 의심 구간으로 이동해 확인합니다. 저장한 음성은 바뀌지 않습니다. |
 | 음성 향상 | NVIDIA RE-USE를 이용한 참조 음성의 Prompt Enhancement와 생성 음성의 Speech Enhancement, 전후 비교 |
 | 생성 음성 편집 | 구간 남기기·삭제·재생성, 원본을 보존하는 새 결과 저장 |
 | 작업 이어가기 | 기록 검색, 문장·설정 불러오기, 초안 자동 보관, 중지, 연결 중단 후 작업 확인 |
-| 화면 언어 | English 기본값, 한국어·简体中文·日本語 지원 |
+| 작업 화면 | 패널 너비 조절, 화이트·블랙·시스템 테마, English·한국어·简体中文·日本語 지원 |
 
 기본 목소리 5개는 CMU ARCTIC 녹음을 사용합니다. [Iris·Cairn 참조 음성, 선별 방법과 WER·화자 유사도 측정 결과](docs/VOICE_EVALUATION.md)
 

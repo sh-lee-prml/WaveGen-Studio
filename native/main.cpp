@@ -19,6 +19,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <random>
 #include <sstream>
@@ -274,11 +275,14 @@ static void validate_output_paths(const Options& o){
 }
 static void setup_dlls(const fs::path& cuda_dir){
     if(cuda_dir.empty())return;
-    require(fs::is_directory(cuda_dir),"CUDA DLL directory does not exist");
-    require(SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)!=0,"SetDefaultDllDirectories failed");
-    require(AddDllDirectory(fs::absolute(cuda_dir).c_str())!=nullptr,"AddDllDirectory failed");
-    for(const wchar_t* name:{L"cudart64_12.dll",L"cublasLt64_12.dll",L"cublas64_12.dll",L"cudnn64_9.dll"})
-        require(LoadLibraryExW(fs::absolute(cuda_dir/name).c_str(),nullptr,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)!=nullptr,"Cannot load CUDA dependency: "+utf8(name));
+    static std::once_flag configured;
+    std::call_once(configured,[&]{
+        require(fs::is_directory(cuda_dir),"CUDA DLL directory does not exist");
+        require(SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)!=0,"SetDefaultDllDirectories failed");
+        require(AddDllDirectory(fs::absolute(cuda_dir).c_str())!=nullptr,"AddDllDirectory failed");
+        for(const wchar_t* name:{L"cudart64_12.dll",L"cublasLt64_12.dll",L"cublas64_12.dll",L"cudnn64_9.dll"})
+            require(LoadLibraryExW(fs::absolute(cuda_dir/name).c_str(),nullptr,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)!=nullptr,"Cannot load CUDA dependency: "+utf8(name));
+    });
 }
 #include "gpu_compute.h"
 class CudaBinding {

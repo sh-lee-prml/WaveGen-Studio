@@ -123,6 +123,16 @@ def assemble_app_update(version: dict, app: dict, previous: dict) -> dict:
     }
 
 
+def verify_model_catalog(manifest: dict, catalog: dict) -> None:
+    """The in-app installer must select the same pinned files as the command-line installer."""
+    version = manifest.get('model_pack_version', manifest['version'])
+    wanted = {row['id']: row for row in manifest['assets'] if row['id'] in ('vspec', 'reuse')}
+    entries = catalog.get('assets', [])
+    if (catalog.get('model_pack_version') != version or catalog.get('model_config') != manifest['model_config']
+            or len(entries) != 2 or {row['id']: row for row in entries} != wanted):
+        raise ValueError('Update scripts/model-catalog.json to match the release model packs and pinned configuration')
+
+
 def sha(path: Path) -> str:
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -279,6 +289,7 @@ def main():
             for name in ['Install-WaveGen-Studio.cmd','Update-WaveGen-Studio.cmd','Launch-WaveGen-Studio.cmd',
                          'scripts/install.ps1','scripts/update.ps1','scripts/package-common.ps1',
                          'scripts/launch.ps1','scripts/auto-update.ps1',
+                         'scripts/model-catalog.json','scripts/manage-model.ps1',
                          'Install-Transcription.cmd','scripts/install-transcription.ps1','scripts/transcription.ps1',
                          'Install-Agent-Skill.cmd','scripts/install-agent-skill.ps1',
                          'skills/wavegen-studio/SKILL.md','skills/wavegen-studio/scripts/speak.ps1']:
@@ -294,6 +305,8 @@ def main():
             manifest = assemble_app_update(version, app, base_manifest)
         else:
             manifest = assemble_manifest(version, assets, args.model_config)
+        if 'app' in args.packs:
+            verify_model_catalog(manifest, json.loads((REPO/'scripts/model-catalog.json').read_text(encoding='utf-8-sig')))
         # Refresh only metadata for retained packs. Their archives are not opened
         # or rewritten when --packs app refreshes the small application bundle.
         assets = manifest['assets']

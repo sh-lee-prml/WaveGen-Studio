@@ -6,7 +6,7 @@
     "models.vspec": ["High quality · V-Spec (50 steps)", "고품질 · V-Spec (50단계)", "高质量 · V-Spec（50 步）", "高品質 · V-Spec（50ステップ）"],
     "models.flashHint": ["Quick generation for trying ideas and everyday use.", "아이디어를 빠르게 확인하거나 일상적인 생성에 사용해 보세요.", "快速生成，适合尝试创意和日常使用。", "アイデアを試したいときや、普段の音声生成に。"],
     "models.vspecHint": ["More inference steps take longer. Results depend on the voice and text.", "더 많은 단계로 생성해 시간이 더 걸려요. 결과는 목소리와 문장에 따라 달라져요.", "更多推理步骤需要更长时间。效果因音色和文本而异。", "生成ステップが多いため時間がかかります。仕上がりは音声や文章によって異なります。"],
-    "models.firstUse": ["First use prepares {model}. It stays ready while the app is open.", "처음 생성할 때 {model}을 준비해요. 앱이 열려 있는 동안 준비 상태를 유지해요.", "首次生成时会准备 {model}。应用运行期间会保持就绪。", "初回の生成時に{model}を準備します。アプリの起動中は準備済みの状態を保ちます。"],
+    "models.firstUse": ["Loads {model} on demand.", "생성할 때 {model}을 불러옵니다.", "按需加载 {model}。", "生成時に {model} を読み込みます。"],
     "models.loading": ["Preparing {model}…", "{model} 준비 중…", "正在准备 {model}…", "{model}を準備中…"],
     "models.loadingCancel": ["Stopping will finish after model preparation.", "중단은 모델 준비가 끝난 뒤 완료돼요.", "模型准备完成后会停止。", "モデルの準備が終わると停止します。"],
     "models.unavailable": ["{model} is not installed. Choose an available mode or install its model files.", "{model}이 설치되어 있지 않아요. 사용 가능한 모드를 선택하거나 모델 파일을 설치해 주세요.", "尚未安装 {model}。请选择可用模式或安装相应模型文件。", "{model}がインストールされていません。利用可能なモードを選ぶか、モデルファイルをインストールしてください。"],

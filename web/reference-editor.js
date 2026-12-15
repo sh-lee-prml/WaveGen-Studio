@@ -74,6 +74,7 @@
     }
     if (active < 5) return { issue: "error.audioTooShort" };
     const duration = (right - left) / RATE;
+    const ranked = [], candidates = [];
     let start = left, end = right, best = -Infinity;
     if (duration > 10 && !lowContrast) {
       for (let i = 0; i < phrases.length; i++) {
@@ -85,18 +86,33 @@
           const seconds = (last - first) / RATE;
           if (seconds > 10) break;
           if (seconds < 3 || voiced < 1.2) continue;
-          const clipped = peaks.slice(phrases[i].start, phrases[j].end).some(value => value >= 32767 / 32768);
-          const score = voiced / seconds - .05 * Math.abs(seconds - 6) - (clipped ? 1 : 0);
+          const a = phrases[i].start, b = phrases[j].end;
+          let max = 0, squares = 0;
+          for (let k = a; k < b; k++) { max = Math.max(max, peaks[k]); squares += levels[k] ** 2; }
+          if (max >= 32767 / 32768) continue;
+          const db = 10 * Math.log10(Math.max(1e-10, squares / (b - a)));
+          const score = voiced / seconds - .05 * Math.abs(seconds - 6)
+            - Math.min(.5, Math.max(0, -36 - db, db + 12) / 30);
+          ranked.push({ score, db, startSeconds: first / RATE, endSeconds: last / RATE,
+            normalizeEnabled: settings.normalizeEnabled || max < .15 || max > .95, trimEnabled: true });
           if (score > best) { best = score; start = first; end = last; }
         }
       }
+    }
+    // Suppress near-duplicates so a comparison actually covers different phrases.
+    for (const candidate of ranked.sort((a, b) => b.score - a.score)) {
+      if (candidates.some(other => Math.min(candidate.endSeconds, other.endSeconds)
+        - Math.max(candidate.startSeconds, other.startSeconds) > .3 * Math.min(
+          candidate.endSeconds - candidate.startSeconds, other.endSeconds - other.startSeconds))) continue;
+      candidates.push(candidate);
+      if (candidates.length === 3) break;
     }
     let peak = 0;
     for (let i = start; i < end; i++) peak = Math.max(peak, Math.abs(original[i]));
     const needsSelection = duration > 10 && best === -Infinity;
     const quiet = peak < .15 && !lowContrast;
     return {
-      lowContrast, needsSelection, quiet, clipped: peaks.some(value => value >= 32767 / 32768),
+      candidates, lowContrast, needsSelection, quiet, clipped: peaks.some(value => value >= 32767 / 32768),
       level: 20 * Math.log10(speechLevel),
       next: {
         startSeconds: start / RATE, endSeconds: end / RATE,
@@ -125,7 +141,7 @@
     return result;
   }
   let bridge = null, source = null, history = null, busy = false, selectionUrl = "", drag = null, processed = null, localError = "", peakCache = null, invalidRange = null;
-  let analysis = null, optimizationNotice = "";
+  let analysis = null, optimizationNotice = "", suggestions = [];
   const $ = (id) => document.getElementById(id);
   function stop() { const player = $("reference-selection-player"); if (player) player.pause(); }
   function release() {
@@ -135,12 +151,41 @@
     if (selectionUrl) URL.revokeObjectURL(selectionUrl); selectionUrl = "";
   }
   function clear() {
-    release(); source = null; history = null; drag = null; processed = null; localError = ""; busy = false; peakCache = null; invalidRange = null;
+    suggestions = []; release(); source = null; history = null; drag = null; processed = null; localError = ""; busy = false; peakCache = null; invalidRange = null;
     analysis = null; optimizationNotice = "";
     if ($("reference-editor")) $("reference-editor").hidden = true;
   }
+  async function playClip(settings) {
+    if (!source || busy) return;
+    release(); bridge.onPreviewStart?.();
+    const samples = source.slice(Math.round(settings.startSeconds * RATE), Math.round(settings.endSeconds * RATE));
+    selectionUrl = URL.createObjectURL(bridge.encodePcmWav(samples));
+    const player = $("reference-selection-player"); player.src = selectionUrl; player.hidden = false;
+    try { await player.play(); } catch { /* Native controls remain available. */ }
+  }
+  function renderClips(settings) {
+    const panel = $("candidate-panel");
+    if (!panel) return;
+    panel.hidden = !suggestions.length;
+    if (panel.hidden) return;
+    const list = $("candidate-list");
+    const markup = suggestions.map((clip, i) => {
+      const selected = clip.startSeconds === settings.startSeconds && clip.endSeconds === settings.endSeconds;
+      const disabled = busy ? "disabled" : "";
+      return `<div class="suggested-clip">
+        <button type="button" class="clip-listen" data-play-clip="${i}" ${disabled} aria-label="${bridge.t("mic.play", { index: i + 1 })}">▶</button>
+        <span>${clip.startSeconds.toFixed(2)} – ${clip.endSeconds.toFixed(2)} s <small>${clip.db.toFixed(1)} dBFS</small></span>
+        <button type="button" class="text-button" data-apply-clip="${i}" ${disabled} aria-pressed="${selected}">${bridge.t(selected ? "mic.selected" : "mic.select")}</button>
+      </div>`;
+    }).join("");
+    if (list.innerHTML !== markup && list.dataset?.markup !== markup) {
+      list.innerHTML = markup;
+      if (list.dataset) list.dataset.markup = markup;
+    }
+  }
   function renderOptimization() {
     const settings = history.current;
+    renderClips(settings);
     const action = $("reference-optimize");
     action.disabled = busy || !!invalidRange || !!analysis.issue;
     $("reference-play-prepared").disabled = busy || !!invalidRange || !bridge.canPreview?.();
@@ -242,6 +287,8 @@
   function setSource({ original, settings }) {
     release(); source = original; processed = null; localError = ""; drag = null; peakCache = null; invalidRange = null;
     analysis = null; optimizationNotice = "";
+    suggestions = measureReference(source, { startSeconds: 0, endSeconds: source.length / RATE,
+      normalizeEnabled: false }).candidates || [];
     history = createHistory({ startSeconds: settings?.startSeconds ?? 0, endSeconds: settings?.endSeconds ?? original.length / RATE,
       trimEnabled: settings?.trimEnabled !== false, normalizeEnabled: settings?.normalizeEnabled === true });
     render(true);
@@ -262,6 +309,7 @@
         <button class="button button-outline" type="button" id="reference-play-prepared" data-reference-label="referenceX.playPrepared"></button></div>
         <p id="reference-optimized" role="status" hidden></p>
       </div>
+      <div id="candidate-panel" hidden><h4 data-reference-label="mic.candidates"></h4><p class="desk-hint" data-reference-label="mic.candidateHint"></p><div id="candidate-list"></div></div>
       <canvas id="reference-waveform" role="img" aria-describedby="reference-range-hint reference-range-summary"></canvas>
       <p class="reference-editor-help" id="reference-range-hint" data-reference-label="referenceX.rangeHint"></p>
       <div class="reference-range-fields"><label><span data-reference-label="referenceX.start"></span><input id="reference-start" type="number" min="0" step="0.001" inputmode="decimal" aria-describedby="reference-editor-error"></label><label><span data-reference-label="referenceX.end"></span><input id="reference-end" type="number" min="0.05" step="0.001" inputmode="decimal" aria-describedby="reference-editor-error"></label></div>
@@ -294,14 +342,15 @@
     $("reference-undo").addEventListener("click", () => restore("undo"));
     $("reference-redo").addEventListener("click", () => restore("redo"));
     $("reference-reset").addEventListener("click", () => commit({ startSeconds: 0, endSeconds: source.length / RATE, trimEnabled: false, normalizeEnabled: false }));
-    $("reference-play-selection").addEventListener("click", async () => {
-      if (!source || busy) return;
-      release(); bridge.onPreviewStart?.();
-      const settings = history.current;
-      const samples = source.slice(Math.round(settings.startSeconds * RATE), Math.round(settings.endSeconds * RATE));
-      selectionUrl = URL.createObjectURL(bridge.encodePcmWav(samples));
-      const player = $("reference-selection-player"); player.src = selectionUrl; player.hidden = false;
-      try { await player.play(); } catch { /* Native controls remain available if autoplay is denied. */ }
+    $("reference-play-selection").addEventListener("click", () => playClip(history.current));
+    $("candidate-list")?.addEventListener("click", event => {
+      if (busy || !source) return;
+      const button = event.target.closest("button");
+      if (!button) return;
+      const clip = suggestions[Number(button.dataset.playClip ?? button.dataset.applyClip)];
+      if (!clip) return;
+      if (button.dataset.playClip !== undefined) playClip(clip);
+      else commit({ ...clip, normalizeEnabled: clip.normalizeEnabled || history.current.normalizeEnabled });
     });
     const canvas = $("reference-waveform");
     const secondsAt = (event) => { const rect = canvas.getBoundingClientRect(); return Math.max(0, Math.min(source.length / RATE, (event.clientX - rect.left) / rect.width * source.length / RATE)); };

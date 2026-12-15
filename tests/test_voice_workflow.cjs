@@ -197,6 +197,13 @@ const tests = String.raw`
   close();
   passed('Without an installed transcription model, typing remains available and no audio is sent');
 
+  status.managed_install = true;
+  t.openVoiceEditor();
+  await t.chooseAudio(clip);
+  assert.equal(elements.get('transcription-status').textContent, sandbox.window.StudioI18n.t('asr.managedUnavailable'));
+  assert.equal(transcriptionRequests.length, 0);
+  close();
+  delete status.managed_install;
   status.transcription_available = true;
   t.openVoiceEditor(); elements.get('voice-name').value = '测试';
   await t.chooseAudio(clip);

@@ -11,6 +11,8 @@
 #include "reuse_engine.h"
 #include "character_effects.h"
 #include "version.h"
+#include "audio_review.h"
+#include "model_job.h"
 #include <bcrypt.h>
 #include <shellapi.h>
 #include <atomic>
@@ -320,7 +322,9 @@ public:
         if(voice.contains("sample_file"))ensure(fs::is_regular_file(safe_character_sample(voice)),"Stored character sample is missing",500);
         return voice;
     }
+    static std::string revision(const Json& voice) {return sha256_bytes(voice.dump());}
     Json public_voice(Json voice) const {
+        voice["revision"]=revision(voice);
         voice["sample_audio_url"]=voice.contains("sample_file")?Json("/api/audio/character-samples/"+voice.at("id").get<std::string>()):Json(nullptr);
         voice.erase("sample_file");
         voice.erase("audio_file");voice.erase("original_audio_file");
@@ -592,7 +596,7 @@ public:
 
 // Studio writes mono PCM16 WAVs. Stream their peaks in bounded memory so
 // seeking in long recordings needs neither a second download nor a JS decode.
-std::vector<float> waveform_peaks(const fs::path& path) {
+std::vector<float> waveform_peaks(const fs::path& path,AudioReview* review=nullptr) {
     std::ifstream input(path,std::ios::binary);
     ensure(bool(input),"Audio file was not found",404);
     std::array<uint8_t,44> header{};
@@ -611,6 +615,7 @@ std::vector<float> waveform_peaks(const fs::path& path) {
         const size_t count=std::min(samples-offset,buffer.size());
         input.read(reinterpret_cast<char*>(buffer.data()),count*sizeof(int16_t));
         ensure(bool(input),"Unable to read recording",422);
+        if(review)review->push(buffer.data(),count);
         size_t i=0;
         while(i<count){
             const size_t end=(bin+1)*samples/peaks.size();
@@ -636,7 +641,13 @@ public:
     std::unique_ptr<wavegen_asr::Transcriber> transcriber;
     std::unique_ptr<wavegen_resident::ResidentEngine> engine,vspec_engine;
     std::unique_ptr<wavegen_reuse::ReuseEngine> reuse_engine;
-    std::thread loading_thread,shutdown_thread;
+    std::thread loading_thread,shutdown_thread,resource_thread;
+    std::shared_ptr<ModelJob> pack_job;
+    SectionPreview preview;
+    std::string memory_policy="performance",last_device="flash";
+    std::atomic<bool> asr_loaded{false};
+    size_t device_free=0,device_total=0;
+    Clock::time_point flash_used=Clock::now(),vspec_used{},reuse_used{};
     std::atomic<bool> shutdown_requested{false};
     std::condition_variable shutdown_condition;
     std::mutex shutdown_mutex;
@@ -648,11 +659,151 @@ public:
     std::string phase="",enhancement_error;
     const std::string instance_id=random_id(),token=random_id(32);
     Json engine_status={{"model_load_count",0},{"generation_count",0},{"model_load_seconds",0.0},{"session_id",""}};
-    explicit Application(Config value):cfg(std::move(value)),store(cfg){}
+    explicit Application(Config value):cfg(std::move(value)),store(cfg){
+        try{
+            const auto policy=read_json(cfg.data_dir/"memory.json").value("policy","");
+            if(policy=="low"||policy=="balanced")memory_policy=policy;
+        }catch(const std::exception&){ /* Missing settings use performance mode. */ }
+    }
     ~Application(){
         shutdown_requested=true;shutdown_condition.notify_all();
         if(shutdown_thread.joinable())shutdown_thread.join();
         if(loading_thread.joinable())loading_thread.join();
+        if(resource_thread.joinable())resource_thread.join();
+    }
+    // Ownership changes under state_mutex. GPU destruction can take several
+    // seconds, so it runs outside that mutex while the job slot stays reserved.
+    struct Retired {
+        std::unique_ptr<wavegen_resident::ResidentEngine> flash,vspec;
+        std::unique_ptr<wavegen_reuse::ReuseEngine> reuse;
+        bool any()const{return flash||vspec||reuse;}
+        void dispose(){reuse.reset();vspec.reset();flash.reset();}
+    };
+    Retired retire(bool flash,bool vspec,bool reuse) {
+        Retired old;
+        if(flash)old.flash=std::move(engine);
+        if(vspec)old.vspec=std::move(vspec_engine);
+        if(reuse)old.reuse=std::move(reuse_engine);
+        return old;
+    }
+    void prepare_device(const std::string& id) {
+        Retired old;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            if(memory_policy=="low")old=retire(id!="flash",id!="vspec",id!="reuse");
+            last_device=id;
+        }
+    }
+    void memory_settings(const Request& request,Response& response) {
+        const auto body=Json::parse(request.body);
+        const bool release=body.value("release",false);
+        Retired old;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            ensure(state=="ready"&&active_request.empty()&&!shutdown_requested,"Studio is busy",409);
+            const auto policy=body.value("policy",memory_policy);
+            ensure(policy=="performance"||policy=="balanced"||policy=="low","Unknown GPU memory policy");
+            if(policy!=memory_policy) {
+                write_json(cfg.data_dir/"memory.json",Json{{"policy",policy}});
+                memory_policy=policy;
+            }
+            if(release)old=retire(true,true,true);
+            else if(policy=="low")old=retire(last_device!="flash",last_device!="vspec",last_device!="reuse");
+            if(old.any()){state="releasing";message="Releasing GPU models...";}
+        }
+        if(old.any()) {
+            old.dispose();
+            std::lock_guard<std::mutex> lock(state_mutex);
+            state="ready";message="Ready to generate speech.";
+        }
+        json_response(response,status());
+    }
+    void monitor_resources(){
+        std::unique_lock<std::mutex> wait(shutdown_mutex);
+        while(!shutdown_condition.wait_for(wait,std::chrono::seconds(3),[this]{return shutdown_requested.load();})){
+            wait.unlock();
+            preview.expire();
+            Retired old;
+            bool ready=false;
+            {
+                std::lock_guard<std::mutex> lock(state_mutex);
+                ready=state=="ready"&&active_request.empty()&&!shutdown_requested;
+                if(ready&&memory_policy=="balanced") {
+                    const auto idle=Clock::now()-std::chrono::minutes(10);
+                    old=retire(flash_used<idle,vspec_used<idle,reuse_used<idle);
+                    if(old.any()){state="releasing";message="Releasing idle GPU models...";}
+                }
+            }
+            if(old.any()) {
+                old.dispose();
+                std::lock_guard<std::mutex> lock(state_mutex);
+                state="ready";message="Ready to generate speech.";
+            }
+            // cudaMemGetInfo returns device-wide usage. Never initialize CUDA
+            // just to show a meter and never query it on the HTTP status thread.
+            if(ready){
+                using Query=int(*)(size_t*,size_t*);
+                if(auto runtime=GetModuleHandleW(L"cudart64_12.dll")){
+                    auto query=reinterpret_cast<Query>(GetProcAddress(runtime,"cudaMemGetInfo"));
+                    size_t free=0,total=0;
+                    if(query&&query(&free,&total)==0&&free<=total){
+                        std::lock_guard<std::mutex> lock(state_mutex);
+                        device_total=total;device_free=free;
+                    }
+                }
+            }
+            wait.lock();
+        }
+    }
+    bool managed_install()const{
+        const auto root=cfg.executable_dir;
+        return cfg.assets==root/"model"&&cfg.model==cfg.assets/"wavegen_flash_step.onnx"&&
+            cfg.vspec_assets==cfg.assets/"vspec"&&cfg.vspec_model==cfg.vspec_assets/"wavegen_vspec_step.onnx"&&
+            cfg.reuse_assets==cfg.assets/"reuse"&&cfg.data_dir==root/"data"&&
+            fs::is_regular_file(root/".studio-install.json")&&fs::is_regular_file(root/"scripts"/"manage-model.ps1");
+    }
+    void manage_model(const Request& request,Response& response){
+        const auto body=Json::parse(request.body);
+        const auto pack=body.value("pack",""),op=body.value("operation","");
+        ensure(pack=="vspec"||pack=="reuse"||pack=="transcription","Unknown optional component");
+        ensure(op=="install"||op=="remove","Unknown component action");
+        ensure(managed_install(),"Use the portable Studio installer to manage models",409);
+        auto job=std::make_shared<ModelJob>(random_id(),pack,op);
+        std::unique_lock<std::mutex> asr(transcription_mutex,std::try_to_lock);
+        ensure(asr.owns_lock(),"Transcription is in use",409);
+        Retired old;
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            ensure(state=="ready"&&active_request.empty()&&!shutdown_requested,"Studio is busy",409);
+            const bool found=pack=="vspec"?model_available("vspec"):pack=="reuse"?enhancement_available():
+                wavegen_asr::available(cfg.executable_dir/"model"/"transcription");
+            ensure(found==(op=="remove"),"Model availability changed. Refresh and try again.",409);
+            pack_job=job;state="managing";message="Updating local components...";
+            old=retire(false,pack=="vspec",pack=="reuse");
+        }
+        old.dispose();
+        if(pack=="transcription"){transcriber.reset();asr_loaded=false;}
+        asr.unlock();
+        DWORD code=1;
+        try{code=job->run(cfg.executable_dir);}catch(...){code=1;}
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            if(pack=="reuse")enhancement_error.clear();
+            if(pack=="vspec"&&!vspec_engine)active_model="flash";
+            pack_job.reset();state="ready";message="Ready to generate speech.";
+        }
+        if(code==2){json_response(response,Json{{"cancelled",true}});return;}
+        ensure(code!=3,"Download failed. Check your connection and retry.",502);
+        ensure(code!=4,"Model verification failed. No changes were applied.",422);
+        ensure(code!=5,"Unrecognized or modified files in the model folder. Nothing removed.",409);
+        ensure(code==0,"Unable to update the component. Check disk space and your Studio installation.",500);
+        json_response(response,Json{{"ok",true}});
+    }
+    void cancel_pack(const Request& request,Response& response){
+        const auto id=Json::parse(request.body).value("id","");
+        std::lock_guard<std::mutex> lock(state_mutex);
+        ensure(pack_job&&pack_job->cancel(id),"This download is no longer active",409);
+        json_response(response,Json{{"ok",true}});
     }
     void update_engine_status() {
         auto* selected=active_model=="vspec"?vspec_engine.get():engine.get();
@@ -694,6 +845,7 @@ public:
     // An active request reserves the sole GPU job slot before entering here.
     // Publish only a fully initialized engine; a failed load keeps Flash usable.
     wavegen_resident::ResidentEngine& select_engine(const std::string& id){
+        prepare_device(id);
         {
             std::lock_guard<std::mutex> lock(state_mutex);
             active_model=id;
@@ -725,6 +877,7 @@ public:
         if(!enhancement_error.empty())result["error"]=enhancement_error;return result;
     }
     wavegen_reuse::ReuseEngine& select_enhancement_engine(){
+        prepare_device("reuse");
         {
             std::lock_guard<std::mutex> lock(state_mutex);phase="enhancement";finalizing=false;step_index=0;step_count=0;
             if(cancel_requested)throw wavegen_reuse::Cancelled();
@@ -760,6 +913,45 @@ public:
             {"sample_rate",SAMPLE_RATE},{"samples",input.size()}};
         return {std::move(result),std::move(provenance)};
     }
+    // A Flash check of the prepared selection, before the user saves a voice.
+    // No profile, WAV, transcript, feature cache entry or history record is created.
+    void audition(const Request& request,Response& response){
+        ensure(request.is_multipart_form_data()&&request.form.has_file("audio"),"Select a reference to preview");
+        const auto& raw=request.form.get_file("audio").content;
+        const auto id=request.form.get_field("request_id");
+        const auto text=trimmed(request.form.get_field("reference_text"));
+        const auto language=request.form.get_field("language");
+        ensure(valid_id(id)&&(language=="en"||language=="zh"),"Invalid preview request");
+        ensure(!text.empty()&&text.size()<=4000,"Reference transcript must contain 1 to 4000 bytes");
+        normalize_text(text);
+        ensure(!raw.empty()&&raw.size()<=2*1024*1024,"Expected a mono 24 kHz recording under 30 seconds");
+        wavegen_resident::Audition sample;
+        sample.reference=decode_wav(std::vector<uint8_t>(raw.begin(),raw.end()));
+        wavegen_resident::ResidentEngine::inspect_reference(sample.reference);
+        const std::string line=language=="zh"?u8"你好，今天的天气真不错。":"The sun came out after the rain.";
+        {
+            std::lock_guard<std::mutex> lock(state_mutex);
+            ensure(state=="ready"&&active_request.empty()&&!shutdown_requested,"Studio is busy",409);
+            active_request=id;state="generating";active_model="flash";phase="audition";
+            cancel_requested=false;finalizing=false;step_index=chunk_index=0;chunk_count=1;step_count=4;
+            message="Checking voice with Flash...";
+        }
+        try{
+            const auto cancelled=[this]{std::lock_guard<std::mutex> lock(state_mutex);return cancel_requested;};
+            auto& selected=select_engine("flash");
+            selected.synthesize({},text,line,0,1.0,{}, {},false,cancelled,0,{}, {},&sample);
+            auto pcm=encode_pcm16(sample.samples.data(),sample.samples.size());
+            {std::lock_guard<std::mutex> lock(state_mutex);if(cancel_requested)throw wavegen_resident::Cancelled();finalizing=true;}
+            response.set_content(std::move(pcm),"application/octet-stream");
+        }catch(const wavegen_resident::Cancelled&){
+            response.status=204;
+        }catch(...){
+            std::lock_guard<std::mutex> lock(state_mutex);
+            finish_generation("Could not preview this voice.");throw;
+        }
+        std::lock_guard<std::mutex> lock(state_mutex);
+        finish_generation("Ready to generate speech.");
+    }
     void transcribe(const Request& request,Response& response) {
         ensure(request.is_multipart_form_data()&&request.form.has_file("audio"),"Select a reference WAV to transcribe");
         const auto& bytes=request.form.get_file("audio").content;
@@ -772,8 +964,11 @@ public:
         // Serialize lazy session initialization and reuse the cache across edits.
         // Do not hold the storage or generation state locks during ASR.
         std::lock_guard<std::mutex> lock(transcription_mutex);
-        ensure(!shutdown_requested,"Studio is shutting down",409);
+        {std::lock_guard<std::mutex> guard(state_mutex);
+            ensure(!pack_job&&!shutdown_requested,"Studio is busy",409);}
+        ensure(wavegen_asr::available(root),"Local transcription is not installed",503);
         if(!transcriber)transcriber=std::make_unique<wavegen_asr::Transcriber>(root);
+        asr_loaded=true;
         auto result=transcriber->run(audio);
         json_response(response,Json{{"text",result.text},{"language",result.language}});
     }
@@ -786,16 +981,20 @@ public:
             {"chunk_index",chunk_index},{"chunk_count",chunk_count},{"request_id",active_request},
             {"chunk_text",chunk_text},{"cancel_requested",cancel_requested},
             {"phase",phase},{"enhancement",enhancement_status()},
+            {"memory",{{"policy",memory_policy},{"total_bytes",device_total},{"free_bytes",device_free}}},
+            {"managed_install",managed_install()},{"pack_job",pack_job?pack_job->status():Json(nullptr)},
+            {"transcription_loaded",asr_loaded.load()},
             {"transcription_available",wavegen_asr::available(cfg.executable_dir/"model"/"transcription")},
             {"can_cancel",!active_request.empty()&&!cancel_requested&&!finalizing}});
         return result;
     }
     void start_loading() {
+        resource_thread=std::thread([this]{monitor_resources();});
         loading_thread=std::thread([this]{
             try {
                 wavegen_resident::Config config;config.model_path=cfg.model;config.assets_directory=cfg.assets;config.cuda_dll_directory=cfg.cuda;
                 auto loaded=std::make_unique<wavegen_resident::ResidentEngine>(config);
-                std::lock_guard<std::mutex> lock(state_mutex);engine=std::move(loaded);update_engine_status();state="ready";message="Ready to generate speech.";
+                std::lock_guard<std::mutex> lock(state_mutex);engine=std::move(loaded);flash_used=Clock::now();update_engine_status();state="ready";message="Ready to generate speech.";
             } catch(const std::exception& error){std::lock_guard<std::mutex> lock(state_mutex);state="error";message=error.what();}
         });
         shutdown_thread=std::thread([this]{std::unique_lock<std::mutex> lock(shutdown_mutex);shutdown_condition.wait(lock,[this]{return shutdown_requested.load();});
@@ -934,12 +1133,16 @@ public:
         std::lock_guard<std::mutex> lock(state_mutex);
         ensure(!active_request.empty()&&active_request==id,"This generation is no longer active",409);
         ensure(!finalizing,"Audio generation has finished and is being saved",409);
+        preview.finish(id,true);
         cancel_requested=true;message=(state=="loading_model"||state=="loading_enhancement")?"Cancelling after model preparation...":"Cancelling audio processing...";
         json_response(response,Json{{"cancelled",true},{"request_id",id}});
     }
     // Call while holding state_mutex. A cancelled request releases its UI and
     // server locks while preserving the resident model session.
     void finish_generation(const std::string& next_message) {
+        if(last_device=="reuse")reuse_used=Clock::now();
+        else if(last_device=="vspec")vspec_used=Clock::now();
+        else flash_used=Clock::now();
         if(active_model=="vspec"&&!vspec_engine)active_model="flash";
         if(engine||vspec_engine)update_engine_status();state="ready";active_voice.clear();active_request.clear();
         step_index=0;step_count=0;
@@ -1062,6 +1265,8 @@ public:
         const std::string request_id=body.contains("request_id")?body.at("request_id").get<std::string>():random_id();
         ensure(valid_id(request_id),"request_id must contain 32 lowercase hexadecimal characters");
         const auto id=random_id();const fs::path output=store.output_path(id);
+        bool listen=body.value("preview",false);
+        const auto revision=body.value("voice_revision","");
         Json voice;fs::path reference;
         {
             std::scoped_lock lock(state_mutex,data_mutex);
@@ -1069,8 +1274,11 @@ public:
             ensure(active_request.empty(),"Another audio request is running",409);
             ensure(!shutdown_requested,"Studio is shutting down",409);
             voice=store.get_voice(voice_id);reference=store.safe_voice_audio(voice);
+            ensure(revision.empty()||revision==Store::revision(voice),"Voice changed since this job was queued",409);
+            listen=listen&&!voice.contains("character_effect");
             if(enhance_requested){const auto planned=wavegen_resident::ResidentEngine::plan(reference,voice.at("reference_text").get<std::string>(),text,speed,split_long_text,duration);
                 ensure(planned.samples<=size_t(600*SAMPLE_RATE),"Speech enhancement requires audio no longer than 600 seconds");}
+            if(listen)preview.start(request_id);
             state="generating";active_voice=voice_id;
             active_request=request_id;active_model=model_id;phase="tts";cancel_requested=false;finalizing=false;chunk_text.clear();chunk_index=0;chunk_count=0;step_index=0;step_count=model_id=="vspec"?50:4;message="Generating speech...";
         }
@@ -1090,7 +1298,11 @@ public:
             };
             const auto cancelled=[this,request_id]{std::lock_guard<std::mutex> lock(state_mutex);return active_request==request_id&&cancel_requested;};
             const auto step_progress=[this](size_t completed,size_t total){std::lock_guard<std::mutex> lock(state_mutex);step_index=completed;step_count=total;};
-            const auto generated=selected_engine.synthesize(reference,voice.at("reference_text").get<std::string>(),text,seed,speed,output,progress,split_long_text,cancelled,duration,step_progress);
+            const auto generated=selected_engine.synthesize(reference,voice.at("reference_text").get<std::string>(),text,seed,speed,output,progress,split_long_text,cancelled,duration,step_progress,
+                [this,listen,&request_id](const float* samples,size_t count){
+                    if(listen)preview.append(request_id,samples,count);
+                });
+            if(listen)preview.finish(request_id,false);
             Json character_stats=nullptr;
             if(voice.contains("character_effect")){
                 auto samples=read_wav(output);character_stats=apply_character(samples,voice,request_id);write_wav(output,samples);
@@ -1102,7 +1314,7 @@ public:
                 {"audio_url","/api/audio/outputs/"+id},{"created_at",timestamp()},{"duration_seconds",generated.duration_seconds},
                 {"generation_seconds",elapsed(request_started)},{"synthesis_seconds",generated.synthesis_seconds},
                 {"model_preparation_seconds",preparation_seconds},{"model_load_seconds",generated.model_load_seconds},
-                {"frontend_seconds",generated.frontend_seconds},{"model_load_count",generated.load_count},
+                {"frontend_seconds",generated.frontend_seconds},{"model_load_count",generated.load_count},{"prompt_cache_hit",generated.prompt_cache_hit},
                 {"session_id",generated.session_id},{"request_index",generated.request_index},{"precision",generated.precision},
                 {"frontend_precision",generated.frontend_precision},{"frames",generated.frames},{"split_long_text",split_long_text},
                 {"segments",segments_json(generated.segments)},{"segments_count",generated.segments.size()},{"segment_count",generated.segments.size()},{"history_saved",true},
@@ -1120,6 +1332,7 @@ public:
                 std::scoped_lock lock(state_mutex,data_mutex);
                 if(cancel_requested)throw wavegen_resident::Cancelled();
                 persist_result(result);
+                if(model_id=="vspec")vspec_used=Clock::now();else flash_used=Clock::now();
                 if(!enhance_requested)finish_generation("Ready to generate speech.");
             }
             if(enhance_requested){
@@ -1134,10 +1347,12 @@ public:
             }
             json_response(response,result);
         } catch(const wavegen_resident::Cancelled&) {
+            if(listen)preview.finish(request_id,true);
             std::error_code ignored;fs::remove(output,ignored);
             {std::lock_guard<std::mutex> lock(state_mutex);finish_generation("Generation cancelled. Ready to generate speech.");}
             json_response(response,Json{{"cancelled",true},{"request_id",request_id}});
         } catch(...) {
+            if(listen)preview.finish(request_id,true);
             if(!audio_completed){std::error_code ignored;fs::remove(output,ignored);}
             {std::lock_guard<std::mutex> lock(state_mutex);finish_generation(audio_completed?
                 "Audio was generated and preserved, but the request could not be finalized.":
@@ -1204,7 +1419,7 @@ public:
         const fs::path temporary=output.parent_path()/(id+".replacement.wav");
         {
             std::scoped_lock lock(state_mutex,data_mutex);
-            ensure(state!="generating"&&state!="loading_model"&&active_request.empty(),"Another audio request is running",409);
+            ensure(state!="generating"&&state!="loading_model"&&state!="managing"&&state!="releasing"&&active_request.empty(),"Another audio request is running",409);
             ensure(!shutdown_requested,"Studio is shutting down",409);
             if(input.regenerates()){
                 ensure(state=="ready",state=="loading"?"The model is still loading":message,409);
@@ -1336,6 +1551,12 @@ public:
         });
         auto index=[this](const Request&,Response& response){response.set_header("Set-Cookie",cookie_name()+"="+token+"; Path=/; HttpOnly; SameSite=Strict");response.set_content(read_text(cfg.web_dir/"index.html"),"text/html; charset=utf-8");};
         server.Get("/",index);server.Get("/index.html",index);
+        for(const std::string file:{"i18n-studio.js","workspace.js","capture.js","microphone-worklet.js","studio.css"}){
+            server.Get("/"+file,[this,file](const Request&,Response& response){
+                response.set_content(read_text(cfg.web_dir/file),file=="studio.css"?"text/css; charset=utf-8":"application/javascript; charset=utf-8");
+            });
+        }
+        server.Post("/api/audition",[this](const Request& request,Response& response){audition(request,response);});
         server.Get("/app.js",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"app.js"),"application/javascript; charset=utf-8");});
         server.Get("/i18n.js",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"i18n.js"),"application/javascript; charset=utf-8");});
         server.Get("/i18n-zh.js",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"i18n-zh.js"),"application/javascript; charset=utf-8");});
@@ -1354,6 +1575,19 @@ public:
         server.Get("/speech-edit.css",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"speech-edit.css"),"text/css; charset=utf-8");});
         server.Get("/style.css",[this](const Request&,Response& response){response.set_content(read_text(cfg.web_dir/"style.css"),"text/css; charset=utf-8");});
         server.Get("/api/status",[this](const Request&,Response& response){json_response(response,status());});
+        server.Post("/api/memory",[this](const Request& request,Response& response){memory_settings(request,response);});
+        server.Post("/api/packs",[this](const Request& request,Response& response){manage_model(request,response);});
+        server.Post("/api/packs/cancel",[this](const Request& request,Response& response){cancel_pack(request,response);});
+        server.Get(R"(/api/preview/([0-9a-f]{32})/([0-9]{1,5}))",[this](const Request& request,Response& response){
+            std::string pcm;
+            response.status=preview.read(request.matches[1].str(),std::stoul(request.matches[2].str()),pcm);
+            if(response.status==200)response.set_content(std::move(pcm),"application/octet-stream");
+        });
+        server.Post(R"(/api/preview/([0-9a-f]{32})/stop)",[this](const Request& request,Response& response){
+            // Stop only this preview. Synthesis and the final file are independent.
+            preview.finish(request.matches[1].str(),true);
+            json_response(response,Json{{"ok",true}});
+        });
         server.Post("/api/transcribe",[this](const Request& request,Response& response){transcribe(request,response);});
         server.Get("/api/voices",[this](const Request&,Response& response){std::lock_guard<std::mutex> lock(data_mutex);
             Json warnings=Json::array();auto voices=store.list_voices(warnings);json_response(response,Json{{"voices",voices},{"warnings",warnings}});});
@@ -1388,11 +1622,19 @@ public:
         server.Get(R"(/api/audio/outputs/([0-9a-f]{32}))",[this](const Request& request,Response& response){std::lock_guard<std::mutex> lock(data_mutex);serve_audio(response,store.output_path(request.matches[1].str()));});
         server.Get(R"(/api/waveform/outputs/([0-9a-f]{32}))",[this](const Request& request,Response& response){
             const auto path=store.output_path(request.matches[1].str());
-            json_response(response,Json{{"peaks",waveform_peaks(path)}});
+            AudioReview review;
+            auto peaks=waveform_peaks(path,&review);
+            json_response(response,Json{{"peaks",peaks},{"review",review.report()}});
         });
         server.Get(R"(/api/audio/enhancements/([0-9a-f]{32}))",[this](const Request& request,Response& response){std::lock_guard<std::mutex> lock(data_mutex);const auto id=request.matches[1].str();store.get_reference_enhancement(id);serve_audio(response,store.enhancement_path(id));});
         server.Get(R"(/api/audio/enhancement-inputs/([0-9a-f]{32}))",[this](const Request& request,Response& response){std::lock_guard<std::mutex> lock(data_mutex);const auto id=request.matches[1].str();store.get_reference_enhancement(id);serve_audio(response,store.enhancement_path(id,true));});
-        server.Post("/api/shutdown",[this](const Request&,Response& response){json_response(response,Json{{"ok",true}});shutdown_requested=true;shutdown_condition.notify_all();});
+        server.Post("/api/shutdown",[this](const Request&,Response& response){
+            {std::lock_guard<std::mutex> lock(state_mutex);
+                ensure(!pack_job,"Wait for the model update to finish",409);
+                ensure(active_request.empty()&&state!="releasing","Wait for the active task to finish",409);
+                shutdown_requested=true;}
+            json_response(response,Json{{"ok",true}});shutdown_condition.notify_all();
+        });
     }
 };
 

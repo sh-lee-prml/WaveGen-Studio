@@ -137,10 +137,13 @@ const tests=String.raw`
   assert.equal((html.match(/id="result-player"/g)||[]).length,1);assert.equal((html.match(/id="current-output"/g)||[]).length,1);
   const outputStart=html.indexOf('id="current-output"'),historyStart=html.indexOf('class="results-section history-section"'),generateStart=html.indexOf('id="generate-button"');
   assert(generateStart<outputStart&&outputStart<historyStart);assert(!html.slice(outputStart,historyStart).includes('id="history-list"'));
-  const advanced=html.slice(html.indexOf('id="advanced-options"'),html.indexOf('id="draft-settings"'));assert(advanced.includes('id="split-long-text"'));assert(advanced.includes('id="enhance-output"'));assert(/<details[^>]*id="advanced-options"[^>]*>/.test(html)&&!/<details[^>]*id="advanced-options"[^>]*\sopen/.test(html));
-  const css=fs.readFileSync(path.join(webRoot,'style.css'),'utf8');assert(css.includes('@media(min-width:1280px)'));assert(css.includes('minmax(330px,.9fr)'));assert(css.includes('.current-output{position:sticky'));assert(css.includes('.generation-workspace{display:grid;grid-template-columns:minmax(0,1fr)'));
-  passed('Source structure has a single output before separate history, optional controls collapsed, wide two-column and narrow single-column layouts');
-  const names=['app.js','index.html','style.css','i18n-ux-history.js'];
+  const advanced=html.slice(html.indexOf('id="advanced-options"'),html.indexOf('</details>',html.indexOf('id="advanced-options"')));assert(advanced.includes('id="split-long-text"'));assert(advanced.includes('id="enhance-output"'));assert(/<details[^>]*id="advanced-options"[^>]*>/.test(html)&&!/<details[^>]*id="advanced-options"[^>]*\sopen/.test(html));
+  const css=fs.readFileSync(path.join(webRoot,'studio.css'),'utf8');
+  assert(css.includes('.workspace .generation-workspace') && css.includes('grid-column:1/-1'));
+  assert(css.includes('@media(max-width:1080px)') && css.includes('.workspace[data-right=hidden]'));
+  assert(advanced.includes('id="seed"') && html.indexOf('id="studio-inspector"') < html.indexOf('id="advanced-options"'));
+  passed('A single player spans the editor and collapsible inspector, with separate history and responsive layout');
+  const names=['app.js','index.html','style.css','studio.css','workspace.js','i18n-ux-history.js'];
   const report={created_at:new Date().toISOString(),passed:checks.length,failed:0,checks,browser_used:false,gpu_used:false,scope:'Production app with deterministic DOM/media/API mocks. Actual 1280x720/390px placement and native controls require separate browser review.',sources:Object.fromEntries(names.map(name=>[name,crypto.createHash('sha256').update(fs.readFileSync(path.join(webRoot,name))).digest('hex')])),harness_sha256:crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname,'test_frontend_ux.cjs'))).digest('hex')};
   const destination=path.join(__dirname,'result_workspace_validation.json');fs.writeFileSync(destination,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify({report:destination,passed:checks.length,failed:0}));
 })().catch(error=>{console.error(error.stack);process.exitCode=1;});

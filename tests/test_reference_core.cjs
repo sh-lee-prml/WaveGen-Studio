@@ -173,6 +173,23 @@ assert.equal(phrase.next.normalizeEnabled, false);
 const prepared = run(phrase.next, phrases);
 assert.equal(hash(prepared.samples), hash(phrases.slice(Math.round(7.85 * rate), Math.round(14.15 * rate))));
 assert.equal(hash(phrases), longHash);
+const varied = new Float32Array(28 * rate);
+for (const [offset,seconds] of [[1,4],[7,4.5],[13,6],[21,5]]) {
+  for (let i=offset*rate;i<(offset+seconds)*rate;i++) varied[i]=.25*Math.sin(2*Math.PI*205*i/rate);
+}
+const clips=api.measureReference(varied,{...settings,endSeconds:28}).candidates;
+assert.equal(clips.length,3);
+assert(clips.every(clip=>clip.endSeconds-clip.startSeconds<=10&&clip.endSeconds-clip.startSeconds>=3&&Number.isFinite(clip.db)));
+for (const a of clips) for (const b of clips) {
+  if (a!==b) assert(Math.min(a.endSeconds,b.endSeconds) <= Math.max(a.startSeconds,b.startSeconds));
+}
+assert(phrase.candidates.every(clip=>clip.startSeconds>5),'Clipped speech should not be suggested');
+const clippedOnly = api.measureReference(varied.map(sample => sample * 5), {...settings, endSeconds:28});
+assert.equal(clippedOnly.candidates.length, 0);
+assert.equal(clippedOnly.needsSelection, true);
+assert.equal(clippedOnly.next.startSeconds, 0);
+assert.equal(clippedOnly.next.endSeconds, 28);
+mark('Up to three distinct, complete and unclipped candidate ranges survive ranking');
 const continuous = api.measureReference(phrases, { ...longSettings, startSeconds: 15, endSeconds: 33 });
 assert.equal(continuous.needsSelection, true);
 assert.equal(continuous.next.startSeconds, 15);

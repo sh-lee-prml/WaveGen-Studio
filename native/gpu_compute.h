@@ -30,7 +30,7 @@ public:
     void synchronize_device(){check(device_sync_());}
     void compile(){
         if(module_)return;
-        HMODULE nvrtc=LoadLibraryW(L"nvrtc64_120_0.dll");require(nvrtc!=nullptr,"NVRTC DLL needed for native GPU Euler kernels");
+        static HMODULE nvrtc=LoadLibraryW(L"nvrtc64_120_0.dll");require(nvrtc!=nullptr,"NVRTC DLL needed for native GPU Euler kernels");
         using CreateProgram=int(*)(void**,const char*,const char*,int,const char*const*,const char*const*);
         using CompileProgram=int(*)(void*,int,const char*const*);using GetSize=int(*)(void*,size_t*);using GetText=int(*)(void*,char*);using DestroyProgram=int(*)(void**);
         auto create=symbol<CreateProgram>(nvrtc,"nvrtcCreateProgram");auto compile=symbol<CompileProgram>(nvrtc,"nvrtcCompileProgram");auto ptxsize=symbol<GetSize>(nvrtc,"nvrtcGetPTXSize");auto ptxtext=symbol<GetText>(nvrtc,"nvrtcGetPTX");auto logsize=symbol<GetSize>(nvrtc,"nvrtcGetProgramLogSize");auto logtext=symbol<GetText>(nvrtc,"nvrtcGetProgramLog");auto destroy=symbol<DestroyProgram>(nvrtc,"nvrtcDestroyProgram");
@@ -57,7 +57,7 @@ extern "C" __global__ void velocity_euler(float* wav,float* mel,const float* vw,
         const char* options[]={"--gpu-architecture=compute_80","--fmad=false","--std=c++11"};int status=compile(program,3,options);
         if(status){size_t n=0;logsize(program,&n);std::string log(n,'\0');logtext(program,log.data());destroy(&program);throw std::runtime_error("NVRTC compile failed: "+log);}
         size_t n=0;require(ptxsize(program,&n)==0,"NVRTC PTX size failed");std::string ptx(n,'\0');require(ptxtext(program,ptx.data())==0,"NVRTC PTX failed");destroy(&program);
-        HMODULE driver=LoadLibraryW(L"nvcuda.dll");require(driver!=nullptr,"NVIDIA driver missing");auto load=symbol<ModuleLoad>(driver,"cuModuleLoadData");auto function=symbol<GetFunction>(driver,"cuModuleGetFunction");launch_=symbol<Launch>(driver,"cuLaunchKernel");unload_=symbol<ModuleUnload>(driver,"cuModuleUnload");
+        static HMODULE driver=LoadLibraryW(L"nvcuda.dll");require(driver!=nullptr,"NVIDIA driver missing");auto load=symbol<ModuleLoad>(driver,"cuModuleLoadData");auto function=symbol<GetFunction>(driver,"cuModuleGetFunction");launch_=symbol<Launch>(driver,"cuLaunchKernel");unload_=symbol<ModuleUnload>(driver,"cuModuleUnload");
         driver_check(load(&module_,ptx.data()),"cuModuleLoadData");driver_check(function(&anchor_,module_,"anchor"),"cuModuleGetFunction(anchor)");driver_check(function(&euler_,module_,"euler"),"cuModuleGetFunction(euler)");
         driver_check(function(&velocity_euler_,module_,"velocity_euler"),"cuModuleGetFunction(velocity_euler)");
     }

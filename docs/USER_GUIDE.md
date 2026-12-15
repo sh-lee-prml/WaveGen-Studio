@@ -4,15 +4,38 @@
 
 ## Generate and listen
 
-In **Create**, choose a voice and use the preview button to listen to its reference. On a narrow screen, choose **Change** beside the selected voice to open the library. Enter English, Mandarin Chinese or a mix of both or choose **Try a sample** to fill the empty script. Select **Generate** or press Ctrl+Enter. Flash uses four steps and V-Spec uses 50. A model stays loaded after its first use until you quit the application.
+In **Create**, choose a voice and use the preview button to listen to its reference. On a narrow screen, choose **Change** beside the selected voice to open the library. Enter English, Mandarin Chinese or a mix of both or choose **Try a sample** to fill the empty script. Select **Generate** or press Ctrl+Enter. Flash uses four steps and V-Spec uses 50. By default Studio keeps used models in GPU memory until you release them or quit.
 
 Type Mandarin in Chinese characters, for example `今天的 meeting 改到下午三点。` Studio converts the characters to pinyin and applies tone sandhi, the changes in tone that occur in connected speech. Its built-in dictionary may choose a different reading from the Python implementation, especially for names and characters with several pronunciations. Listen to a short take before rendering a long script.
 
-The latest output is beside the composer on wide screens and immediately below Generate on narrower screens. Use **View audio** to jump to it when needed. Generation does not automatically play audio or move your focus. Download the WAV, open **Speech Edit**, or expand the result details. Generated files use 24 kHz mono audio.
+The player below the script shows your most recent take and shortcuts to the last five results. Download a 24 kHz mono WAV, open **Speech Edit**, or expand the recording details. A finished render does not start playback automatically.
 
-Open **Recordings** to find earlier takes, or return to **Create** to continue your draft. The theme control in the header lets you switch between white and black. Your draft, theme choice, and interface language are saved in the browser. The app stores audio separately in `data/`.
+Open **Recordings** to find earlier takes, or return to **Create** to continue your draft. The theme control in the header lets you choose white, black or your system theme. Your draft, theme choice, and interface language are saved in the browser. The app stores audio separately in `data/`.
 
 Select **Generated** and **Saved reference** to compare the output with the voice used for that recording. The reference is the current saved version of that profile. Click or drag on the waveform to seek. With the waveform focused, use the arrow keys to scrub and Space to play or pause.
+
+## Workspace and queue
+
+- Star frequently used voices or filter by **Recent**. Select a voice and open **Tags** to add up to six comma-separated search terms. On a wide screen, drag a side panel divider or focus it and use the arrow keys. Double-click to reset its width. The browser remembers tags, favorites and layout.
+- Select **Add to queue** for each take. The queue starts when Studio is free. Each of the 24 slots holds an independent copy of the script and settings including the seed, model and voice revision. You can change the draft while a job runs. A changed or missing voice requires a new job.
+- Keep this tab open. **Pause after current** holds the next job. Resume, retry a failed job, or remove an entry without deleting an existing recording. **Clear finished** frees completed and cancelled slots. After a reload, Studio checks the current request against recording history. Check **Recordings** before retrying an interrupted job.
+- For a long split script, turn on **Listen while generating** and use **Generate**. You hear completed sections before any speech enhancement. **Stop preview** leaves generation running. Queued jobs and character effects skip this preview.
+
+### Review a take
+
+Select a waveform marker or open **Audio checks** to jump to a long pause, low or high level, or possible clipping. Listen to the surrounding phrase before editing. The checks inspect signal levels and leave the recording intact. They cannot judge the words spoken or the identity of the speaker.
+
+### Models and memory
+
+Open **Models** in the header. On a standard installation you can install or remove V-Spec, RE-USE and local transcription while Studio is idle. Flash is required. Installing downloads verified files from Hugging Face. Removing a component keeps your voices and recordings. The GPU meter includes other applications on that device.
+
+| GPU memory setting | Behavior |
+| --- | --- |
+| Performance (default) | Keep used models in memory for the next request. |
+| Balanced | Release each unused GPU model after ten minutes of inactivity. |
+| Low VRAM | Keep one GPU model at a time, including enhancement. Switching reloads the next model. |
+
+**Release GPU models** frees loaded engines until the next request. The memory policy persists across restarts. Transcription runs separately on the CPU.
 
 ## Agent skill
 
@@ -27,15 +50,15 @@ After installing Studio, double-click **Install-Agent-Skill.cmd** and choose Cod
 Alternatively, install the skill from this repository with a GitHub CLI that supports `gh skill`. Run the command for your agent. With this method, start Studio first or tell the agent your installed Studio directory.
 
 ```powershell
-gh skill install sh-lee-prml/WaveGen-Studio wavegen-studio --agent codex --scope user --pin v0.4.0-beta.1
-gh skill install sh-lee-prml/WaveGen-Studio wavegen-studio --agent claude-code --scope user --pin v0.4.0-beta.1
+gh skill install sh-lee-prml/WaveGen-Studio wavegen-studio --agent codex --scope user --pin v0.5.0-beta.1
+gh skill install sh-lee-prml/WaveGen-Studio wavegen-studio --agent claude-code --scope user --pin v0.5.0-beta.1
 ```
 
 Use English or Mandarin directly, or save a mixed-language script in a UTF-8 text file. Studio runs on the same Windows PC. New recordings appear in Studio as well as at the requested WAV path. The helper refuses to overwrite an existing output. To uninstall the skill, remove only the `wavegen-studio` folder under `~/.agents/skills/` for Codex or `~/.claude/skills/` for Claude Code. [Skill source](../skills/wavegen-studio/SKILL.md)
 
 ## Length, speed, and seed
 
-The length preview estimates the output audio, not processing time. Expand it to see the proposed text sections. Long-text splitting is enabled by default; text is divided at sentence or word boundaries and joined into one output. The current request limit is 5,000 UTF-8 bytes. Speech may vary at section boundaries.
+The length preview estimates the audio duration. After at least two suitable takes with the same model, a separate render estimate uses the median processing time per frame. Loading and enhancement time are excluded. Expand it to see the proposed text sections. Long-text splitting is enabled by default; text is divided at sentence or word boundaries and joined into one output. The current request limit is 5,000 UTF-8 bytes. Speech may vary at section boundaries.
 
 Under **More settings**, set a seed, choose a new random seed, or enable a new seed for every generation. History stores the value actually used. Reusing an earlier result restores its seed and settings without generating immediately, with an undo option for your overwritten draft.
 
@@ -47,11 +70,15 @@ Automatic duration uses the text and reference. Target duration accepts 0.2–60
 
 Choose **Add your voice** to register a new voice, or open an existing voice's settings. Use one speaker, a complete English or Mandarin sentence, and a clean 3–10 second reference. Use your own recording or one you have permission to use. Reference Text must match what is spoken, including the selected words after any cut.
 
-1. Select or drop WAV/MP3 audio. The import limit is 50 MB and 120 seconds. The browser converts it to 24 kHz mono PCM WAV.
+1. Choose **Microphone** or select or drop WAV/MP3 audio. The import limit is 50 MB and 120 seconds. The browser converts it to 24 kHz mono PCM WAV.
 2. Open the reference editor. Drag the waveform or enter start/end times to keep a region. The saved reference must be **under 30 seconds**.
 3. Preview the selected source and prepared version. Edge-silence trimming preserves pauses inside the retained speech. Optional peak adjustment aims for −3 dBFS with at most +12 dB gain; it can raise noise and affect later generated loudness.
 4. With [local transcription](INSTALL.md#local-transcription) installed, Studio fills **Reference Text** from the selected clip. Listen and fix any missed or extra words, including repetitions, names and Chinese homophones. Confirm the text matches the selection when prompted.
-5. Add a name and optional image, then save. Merely opening an existing profile does not alter its audio.
+5. Choose English or Mandarin and select **Test with Flash** to hear a short sample without adding a recording to history. Add a name and optional image, then save. Merely opening an existing profile does not alter its audio.
+
+**Record on this PC** · Choose the input device and an English or Mandarin reading prompt. Select **Start recording** to request microphone access. Watch the level meter and adjust your distance if the audio is very quiet or clips. Select **Stop** and review the take. Recording stops automatically just before 30 seconds or if you hide the tab. **Use recording** sends the clip to the same local editor as a file upload. **Discard** lets you try again.
+
+**Suggested clips** · For a longer selection, compare up to three phrases by their level, pauses and length. Studio skips candidates with full-scale peaks. Listen to each choice, select **Use clip**, and review the matching transcript again. If there are no suitable suggestions, select a region manually.
 
 **How transcription works** · Cohere Transcribe 2 Nano runs in verbatim mode on the CPU. It processes the selected audio in memory on this PC. When you change the selection, check the new transcript. If you have already edited the text, Studio keeps your edits and can show a suggestion. Choose **Use this transcript** to accept it, or keep typing. Use **Transcribe** to run another pass. If recognition fails or the model is missing, enter the words manually.
 

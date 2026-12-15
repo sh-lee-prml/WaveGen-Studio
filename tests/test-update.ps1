@@ -153,3 +153,4 @@ Check (!@($warnings | Where-Object { "$_" -like '*transcription*' }).Count) 'An 
 Write-Host "Passed $checks installer/update checks; offline synthetic archives only."
 & (Join-Path $PSScriptRoot 'test-agent-skill.ps1')
 & (Join-Path $PSScriptRoot 'test-transcription.ps1')
+& (Join-Path $PSScriptRoot 'test-model-manager.ps1')

@@ -1,35 +1,35 @@
-# WaveGen Studio · 0.4 (beta)
+# WaveGen Studio · 0.5 (beta)
 
 [한국어 안내](README_KO.md) · [Install](docs/INSTALL.md) · [User guide](docs/USER_GUIDE.md) · [Build](docs/BUILDING.md) · [Contribute a voice](docs/VOICE_CONTRIBUTIONS.md)
 
 **A free, local voice studio — no subscription, no paid API.**
 
-**Free for non-commercial use.** WaveGen model weights are licensed CC BY-NC 4.0; original Studio code is separately MIT-licensed.
+**Free for non-commercial use.** WaveGen model weights are licensed CC BY-NC 4.0. Original Studio code is licensed under MIT.
 
 Create and edit English and Mandarin Chinese speech on Windows with [WaveGen](https://github.com/sh-lee-prml/WaveGen). Enter either language or mix both in the same script. The native C++ app runs locally with a browser interface. **No Python installation is required.**
 
 **For the original models, paper, training, and research implementation, please refer to [WaveGen](https://github.com/sh-lee-prml/WaveGen).**
 
-**New in 0.4** · Type Chinese characters directly. When you add your own voice, [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) fills in the words spoken in the selected clip on your PC. Review the text before saving. [Codex and Claude Code](#use-studio-from-codex-or-claude-code) also support bilingual scripts.
+**New in 0.5** · Record a voice, compare suggested clips and try it with Flash before saving. Queue scripts with different voices, listen to the first sections of a long take as it renders, and jump to possible audio issues on the waveform. [Explore the workspace](docs/USER_GUIDE.md#workspace-and-queue)
 
-![WaveGen Studio in its white theme with a voice selected and a generated recording ready to play](docs/images/studio-white.png)
+![WaveGen Studio 0.5 with an English and Mandarin script, V-Spec settings and an Iris recording](docs/images/studio-white.jpg)
 
-[View the black theme](docs/images/studio-black.png)
+[View the queue in the black theme](docs/images/studio-black.jpg)
 
 ## Get started
 
-**[Download Windows beta](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.4.0-beta.1/WaveGen-Studio-0.4.0-beta.1-app-windows-x64.zip)** · [Installation guide](docs/INSTALL.md)
+**[Download Windows beta](https://github.com/sh-lee-prml/WaveGen-Studio/releases/download/v0.5.0-beta.1/WaveGen-Studio-0.5.0-beta.1-app-windows-x64.zip)** · [Installation guide](docs/INSTALL.md)
 
-**Upgrading from 0.3?** Update the app, then choose **Quit app** and run **Install-Transcription.cmd** once to enable local transcription. If you installed the bundled skill, rerun **Install-Agent-Skill.cmd** to refresh it. [Update instructions](docs/UPDATING.md)
+**Already installed?** Choose **Quit app**, run **Update-WaveGen-Studio.cmd**, then launch Studio again. The update keeps your voices, recordings, runtime and installed models. [Automatic and manual updates](docs/UPDATING.md)
 
 1. Extract the app ZIP into a writable folder, then run **Install-WaveGen-Studio.cmd** to download the verified runtime and model packs. See the [installation guide](docs/INSTALL.md) for the NVIDIA driver and Microsoft runtime prerequisites.
 2. Run **Launch-WaveGen-Studio.cmd**. Keep the complete application folder together.
-3. Choose a voice and try `你好，欢迎使用 WaveGen Studio。` or your own script. Select **Generate**, then listen beside the editor. Earlier takes are in **Recordings**.
-4. To add a voice, select **Add your voice** and import a recording you have permission to use. Try **Auto-optimize**, play the selected clip, and correct its transcript before saving.
+3. Choose a voice and try `你好，欢迎使用 WaveGen Studio。` or your own script. Select **Generate**, then listen below the script. Earlier takes are in **Recordings**.
+4. Open **Add your voice** to record yourself or import a clip you have permission to use. Check the selected words against the [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) draft or type them yourself. Select **Test with Flash** before saving.
 
 The app and runtime come from GitHub Releases. Native Flash, V-Spec, and RE-USE model packs come from the original [LeeSangHoon/WaveGen Hugging Face repository](https://huggingface.co/LeeSangHoon/WaveGen), pinned to an immutable revision and verified by checksum. Already verified models are reused on updates.
 
-The first request may need to load a model. Loaded models remain in memory for later requests. Closing the browser tab leaves the application running; **Quit app** releases its memory.
+Open **Models** to install or remove optional packs and manage GPU memory. **Performance** keeps models ready, **Balanced** releases idle models after 10 minutes and **Low VRAM** keeps one GPU model at a time. You can also release models manually. Use **Quit app** to stop Studio. Closing the tab stops queue dispatch and leaves the local app running.
 
 ## Use Studio from Codex or Claude Code
 
@@ -46,12 +46,14 @@ The agent can select the skill from your request. To invoke it explicitly, use `
 | Area | Features |
 | --- | --- |
 | Generate | WaveGen-Flash (4 steps) or V-Spec (50 steps), automatic long-text splitting, fixed or random seed, speed, and target duration |
-| Save voices | Named reference profiles, optional images, original audio preservation, edit history, trash and restore |
-| Prepare a reference | WAV/MP3 import, automatic phrase selection and level adjustment, editable local transcription, waveform previews and undo |
-| Enhance audio | Optional NVIDIA RE-USE **Prompt Enhancement** for references and **Speech Enhancement** for generated audio; compare before/after |
+| Organize voices | Favorites, recent voices, six searchable tags per profile, images, original recordings, edit history and restore |
+| Prepare a reference | Microphone with a level meter, WAV/MP3 import, up to three clip suggestions, editable local transcription and a Flash audition |
+| Queue and listen | Up to 24 entries per tab, pause after the current job, retry, a recent takes player and optional section previews for direct generation |
+| Review the sound | Seek to long pauses, level changes or possible clipping. The checks leave the WAV untouched. |
+| Enhance audio | Optional NVIDIA RE-USE **Prompt Enhancement** for references and **Speech Enhancement** for generated audio. Compare before/after |
 | Edit speech | Select a waveform region to keep, remove, or regenerate; save a new result while retaining the original |
 | Keep working | Searchable recording history, text/settings reuse, draft persistence, cancellation, and recovery after interrupted connections |
-| Choose the interface | English by default; 한국어, 简体中文, and 日本語 also available |
+| Choose the interface | Resizable side panels, white, black or system theme. English, 한국어, 简体中文 and 日本語 |
 
 The five starter voices use CMU ARCTIC recordings. Listen to Iris and Cairn and see their [reference selection and evaluation results](docs/VOICE_EVALUATION.md).
 

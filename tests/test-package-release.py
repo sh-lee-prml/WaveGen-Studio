@@ -49,6 +49,20 @@ class ReleasePackaging(unittest.TestCase):
         self.assertEqual(updated['assets'][1:], original['assets'][1:])
         self.assertNotEqual(updated['assets'][0]['sha256'], original['assets'][0]['sha256'])
 
+    def test_in_app_catalog_matches_portable_installation(self):
+        original = package.assemble_manifest(VERSION, assets(), DESCRIPTOR)
+        catalog = {'model_config': DESCRIPTOR, 'model_pack_version': VERSION['version'],
+                   'assets': [row for row in original['assets'] if row['id'] in ('vspec', 'reuse')]}
+        package.verify_model_catalog(original, catalog)
+        for field, bad in [('model_config', {}), ('model_pack_version', 'wrong'),
+                           ('assets', catalog['assets'] * 2), ('assets', catalog['assets'][:1])]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                package.verify_model_catalog(original, {**catalog, field: bad})
+        modified = copy.deepcopy(catalog)
+        modified['assets'][0]['sha256'] = '0' * 64
+        with self.assertRaises(ValueError):
+            package.verify_model_catalog(original, modified)
+
     def test_version_mismatch_rejected(self):
         original = package.assemble_manifest(VERSION, assets(), DESCRIPTOR)
         with self.assertRaises(ValueError):
@@ -85,6 +99,11 @@ class ReleasePackaging(unittest.TestCase):
             output = root/'release'; output.mkdir()
             (root/'version.json').write_text(json.dumps(VERSION))
             original = package.assemble_manifest(VERSION, assets(), DESCRIPTOR)
+            (root/'scripts').mkdir()
+            package.write_json(root/'scripts/model-catalog.json', {
+                'model_config': DESCRIPTOR, 'model_pack_version': VERSION['version'],
+                'assets': [row for row in original['assets'] if row['id'] in ('vspec', 'reuse')],
+            })
             package.write_json(output/'manifest.json', original)
             for row in original['assets']:
                 package.write_json(output/(row['id']+'-asset.json'), row)
@@ -98,6 +117,7 @@ class ReleasePackaging(unittest.TestCase):
                 )
                 self.assertTrue({'Install-Agent-Skill.cmd', 'scripts/install-agent-skill.ps1',
                                  'Install-Transcription.cmd', 'scripts/transcription.ps1', 'scripts/install-transcription.ps1',
+                                 'scripts/manage-model.ps1', 'scripts/model-catalog.json',
                                  'scripts/launch.ps1', 'scripts/auto-update.ps1'} <= entries.keys())
                 self.assertFalse(any(name.startswith('model/transcription/') for name in entries))
                 row = copy.deepcopy(original['assets'][0]);row['sha256'] = 'e'*64
